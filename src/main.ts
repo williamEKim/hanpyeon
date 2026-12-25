@@ -4,13 +4,18 @@ import { headingMarks, makePlan, mergeUp, parseLlm, prompts, rename, splitAt } f
 import { books, delBook, getBook, getFile, getText, putBook, type Book } from './db.ts';
 import { importFile, openPdf, renderPage } from './importer.ts';
 import { exportAll, importAll, save } from './backup.ts';
+import * as auto from './auto.ts';
+import { snaps } from './db.ts';
+import { fitViewport } from './viewport.ts';
+declare const __VERSION__: string;
 
 /* ---------- 작은 도구 ---------- */
 type Kid = Node | string | number | null | undefined | false;
-function h(tag: string, props: Record<string, any> = {}, ...kids: (Kid | Kid[])[]): HTMLElement {
+type Kids = Kid | Kids[];
+function h(tag: string, props: Record<string, any> = {}, ...kids: Kids[]): HTMLElement {
   const e = document.createElement(tag);
   for (const [k, v] of Object.entries(props)) { if (v == null || v === false) continue; if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else if (k === 'class') e.className = v; else if (k === 'style') e.style.cssText = v; else if (k in e && k !== 'list') (e as any)[k] = v; else e.setAttribute(k, v === true ? '' : v); }
-  e.append(...kids.flat().filter(k => k != null && k !== false).map(k => typeof k === 'number' ? String(k) : k as Node | string)); return e;
+  e.append(...(kids.flat(Infinity as 1) as Kid[]).filter(k => k != null && k !== false).map(k => typeof k === 'number' ? String(k) : k as Node | string)); return e;
 }
 const P: Record<string, string> = {
   back: 'M15 5l-7 7 7 7', next: 'M9 5l7 7-7 7', plus: 'M12 5v14M5 12h14', lib: 'M5 4h4v16H5zM10 4h4v16h-4zM15.5 5l3.8-1 3 15-3.8 1z', gear: 'M12 9a3 3 0 100 6 3 3 0 000-6zM19 12l2-1.5-2-3.5-2.4 1a7 7 0 00-1.7-1L14.5 4h-5l-.4 3a7 7 0 00-1.7 1L5 7 3 10.500 5 12l-2 1.500L5 17l2.400-1a7 7 0 001.700 1l.4 3h5l.4-3a7 7 0 001.700-1l2.400 1 2-3.500z',
@@ -22,7 +27,7 @@ const app = document.getElementById('app')!;
 const fmt = (n: number) => n >= 10000 ? `${(n / 10000).toFixed(n >= 100000 ? 0 : 1)}만자` : `${n.toLocaleString()}자`;
 const mins = (n: number) => { const m = Math.max(1, Math.round(n / 600)); return m >= 60 ? `${Math.floor(m / 60)}시간${m % 60 ? ` ${m % 60}분` : ''}` : `${m}분`; };
 let toastT = 0, toastAt = 0;
-function toast(s: string, act?: [string, () => void]) { document.querySelector('.toast')?.remove(); const t = h('div', { class: 'toast', role: 'status' }, h('span', {}, s), act && h('button', { onclick: () => { t.remove(); act[1](); } }, act[0])); document.body.append(t); toastAt = Date.now(); clearTimeout(toastT); if (!act) toastT = window.setTimeout(() => t.remove(), 3500); }
+function toast(s: string, act?: [string, () => void], later?: () => void) { document.querySelector('.toast')?.remove(); const t = h('div', { class: 'toast', role: 'status' }, h('span', {}, s), act && h('button', { onclick: () => { t.remove(); act[1](); } }, act[0]), later && h('button', { class: 'lt', onclick: () => { t.remove(); later(); } }, '나중에')); document.body.append(t); toastAt = Date.now(); clearTimeout(toastT); if (!act) toastT = window.setTimeout(() => t.remove(), 3500); }
 function sheet(title: string, ...body: Kid[]): { close: () => void; el: HTMLElement } {
   const back = document.activeElement as HTMLElement | null, close = () => { w.remove(); document.removeEventListener('keydown', esc); back?.focus?.({ preventScroll: true }); }, esc = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
   const el = h('div', { class: 'sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': title, tabIndex: -1 }, h('div', { class: 'sheet-h' }, h('h2', {}, title), ib('x', '닫기', close)), h('div', { class: 'sheet-b' }, ...body));
@@ -61,7 +66,7 @@ async function route() {
     else if (v === 'settings') el = await viewSettings();
     if (!el) { if (v) { history.replaceState(null, '', '#/'); lastHash = '#/'; } el = await viewLib(); }
   } catch (e: any) { el = h('main', { class: 'pg' }, h('p', { class: 'empty' }, '저장소를 열지 못했습니다. 사생활 보호 모드라면 일반 모드에서 열어 주세요. ' + (e?.message || ''))); }
-  if (my !== tick) return; document.body.className = ''; app.replaceChildren(el); scrollTo(0, scrolls.get(lastHash) || 0);
+  if (my !== tick) return; document.body.className = ''; app.replaceChildren(el); scrollTo(0, scrolls.get(lastHash) || 0); autoSoon();
 }
 const tabs = (on: string) => h('nav', { class: 'tabs' }, h('a', { href: '#/', class: on === 'lib' ? 'on' : '' }, icon('lib'), '서재'), h('a', { href: '#/settings', class: on === 'set' ? 'on' : '' }, icon('gear'), '설정'));
 
@@ -186,13 +191,36 @@ async function viewSettings() {
   const mb = (n = 0) => n > 1e9 ? (n / 1e9).toFixed(1) + 'GB' : Math.round(n / 1e6) + 'MB', standalone = matchMedia('(display-mode: standalone)').matches || (navigator as any).standalone;
   return h('main', { class: 'pg' }, h('header', { class: 'top' }, h('h1', {}, '설정')),
     !standalone && h('section', { class: 'card' }, h('h2', {}, 'iPhone에 설치하기'), h('p', { class: 'sub' }, 'Safari에서 공유 버튼을 누르고 "홈 화면에 추가"를 선택하세요. 설치한 앱의 서재는 Safari의 서재와 따로 저장되므로, 설치한 다음에 책을 넣으세요.')),
-    h('section', { class: 'card' }, h('h2', {}, '백업'), h('p', { class: 'sub' }, '본문, 회차 구성, 읽은 위치를 파일 하나로 저장합니다. 기기를 옮길 때도 이 파일을 쓰세요.'), h('label', { class: 'stp' }, h('span', { class: 'grow' }, '원본 PDF도 포함 (용량이 커집니다)'), inc),
-      h('div', { class: 'row2' }, h('button', { class: 'btn pri', onclick: async (e: any) => { const t = e.currentTarget; t.disabled = true; try { const bl = await exportAll(inc.checked); const nm = `hanpyeon-${new Date().toISOString().slice(0, 10)}.zip`; const s = sheet('백업 준비 완료', h('p', { class: 'sub' }, `${nm} · ${mb(bl.size) === '0MB' ? '1MB 미만' : mb(bl.size)}`), h('button', { class: 'btn pri', onclick: () => { save(bl, nm); s.close(); } }, '파일로 저장')); } catch (x: any) { toast('백업하지 못했습니다. ' + x.message); } t.disabled = false; } }, '백업 만들기'), h('button', { class: 'btn', onclick: () => chooseFile('.zip,application/zip', false, async ([f]) => { if (!await ask('백업 불러오기', '같은 책이 있으면 백업의 회차 구성과 읽은 위치로 바뀝니다.', '불러오기')) return; try { toast(`${await importAll(f)}권을 불러왔습니다.`); } catch (x: any) { toast(x.message); } }) }, '불러오기'))),
+    await autoCard(),
+    h('section', { class: 'card' }, h('h2', {}, '직접 백업'), h('p', { class: 'sub' }, '본문, 회차 구성, 읽은 위치를 파일 하나로 저장합니다. 기기를 옮길 때도 이 파일을 쓰세요.'), h('label', { class: 'stp' }, h('span', { class: 'grow' }, '원본 PDF도 포함 (용량이 커집니다)'), inc),
+      h('div', { class: 'row2' }, h('button', { class: 'btn pri', onclick: async (e: any) => { const t = e.currentTarget; t.disabled = true; try { const bl = await exportAll(inc.checked); const nm = `hanpyeon-${new Date().toISOString().slice(0, 10)}.zip`; const s = sheet('백업 준비 완료', h('p', { class: 'sub' }, `${nm} · ${mb(bl.size) === '0MB' ? '1MB 미만' : mb(bl.size)}`), h('button', { class: 'btn pri', onclick: async () => { s.close(); if (await save(bl, nm)) await auto.markOut(); } }, '파일로 저장')); } catch (x: any) { toast('백업하지 못했습니다. ' + x.message); } t.disabled = false; } }, '백업 만들기'), h('button', { class: 'btn', onclick: () => chooseFile('.zip,application/zip', false, async ([f]) => { if (!await ask('백업 불러오기', '같은 책이 있으면 백업의 회차 구성과 읽은 위치로 바뀝니다.', '불러오기')) return; try { toast(`${await importAll(f)}권을 불러왔습니다.`); } catch (x: any) { toast(x.message); } }) }, '불러오기'))),
     h('section', { class: 'card' }, h('h2', {}, '저장 공간'), h('p', { class: 'sub' }, `${mb(est?.usage)} 사용 중 · ${per ? '자동 삭제 방지됨' : '기기 공간이 부족하면 지워질 수 있으니 백업해 두세요.'}`), h('p', { class: 'sub' }, '책과 기록은 이 기기에만 저장되며 서버로 보내지 않습니다.')),
-    h('section', { class: 'card' }, h('h2', {}, '라이선스'), h('p', { class: 'sub' }, '한편씩 © 2026 William Dongyeon Kim · Apache License 2.0'), h('p', { class: 'sub' }, '글꼴: 프리텐다드, 리디바탕, 나눔명조 (SIL OFL 1.1)'), h('button', { class: 'btn', onclick: async () => { const t = await fetch('./notices.txt').then(r => r.text()).catch(() => '고지문을 열지 못했습니다.'); sheet('오픈소스 고지', h('pre', { class: 'lic' }, t)); } }, '오픈소스 고지 보기')), tabs('set'));
+    h('section', { class: 'card' }, h('h2', {}, '라이선스'), h('p', { class: 'sub' }, `한편씩 ${__VERSION__}`), h('p', { class: 'sub' }, '© 2026 William Dongyeon Kim · Apache License 2.0'), h('p', { class: 'sub' }, '글꼴: 프리텐다드, 리디바탕, 나눔명조 (SIL OFL 1.1)'), h('button', { class: 'btn', onclick: async () => { const t = await fetch('./notices.txt').then(r => r.text()).catch(() => '고지문을 열지 못했습니다.'); sheet('오픈소스 고지', h('pre', { class: 'lic' }, t)); } }, '오픈소스 고지 보기')), tabs('set'));
 }
 
-addEventListener('hashchange', route); history.scrollRestoration = 'manual'; route();
+/* ---------- 자동 백업 ---------- */
+let autoT = 0;
+function autoSoon() { clearTimeout(autoT); autoT = window.setTimeout(async () => {
+  if (busy) return; await auto.run(); if (document.querySelector('.toast,.dim,.orig') || document.body.className) return; // 읽는 중에는 알리지 않는다
+  const n = await auto.notice(), later = () => { auto.patch({ snooze: Date.now() + 864e5 }); };
+  if (n === 'save') toast('백업 파일을 저장할 때가 됐습니다.', ['저장', () => { auto.saveOut().then(ok => ok && toast('백업을 저장했습니다.')).catch(e => toast(e.message)); }], later);
+  if (n === 'permission') toast('자동 백업 폴더 권한이 필요합니다.', ['허용', async () => { if (await auto.folderOk(undefined, true)) { await auto.run(true); toast('자동 백업을 다시 시작했습니다.'); } }], later);
+}, 1200); }
+async function autoCard() {
+  const s = await auto.state(), sn = (await snaps()).reverse(), o = auto.os(), d = await auto.folder(), ok = d && await auto.folderOk(d), per = await navigator.storage?.persisted?.().catch(() => false), when = (t: number) => t ? new Date(t).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '아직 없음';
+  const tip = { ios: '', windows: '문서 폴더 안에 새 폴더를 만들어 고르세요. OneDrive 폴더를 고르면 클라우드에도 올라갑니다.', mac: '문서 폴더 안에 새 폴더를 만들어 고르세요. iCloud Drive 폴더를 고르면 iPhone 파일 앱에서도 보입니다.', linux: '홈 폴더 안에 새 폴더를 만들어 고르세요.', android: '내장 저장공간의 Documents 안에 새 폴더를 만들어 고르세요.' }[o];
+  const act = (f: () => Promise<unknown>, msg?: string) => async () => { try { const r = await f(); if (r === false) return; await route(); if (msg) toast(msg); } catch (e: any) { if (e.name !== 'AbortError') toast(e.message); } };
+  return h('section', { class: 'card' }, h('h2', {}, '자동 백업'), h('label', { class: 'stp' }, h('span', { class: 'grow' }, '자동 백업 사용'), h('input', { type: 'checkbox', checked: s.on, onchange: async (e: any) => { await auto.patch({ on: e.target.checked }); route(); } })),
+    s.err && h('p', { class: 'err' }, s.err),
+    s.on && [h('p', { class: 'sub' }, `앱 안 복사본: ${when(s.snapAt)} (최근 ${sn.length}개 보관)`), h('p', { class: 'sub' }, '실수로 지우거나 잘못 나눈 책을 되돌릴 수 있습니다. 앱을 삭제하면 복사본도 사라지므로 아래의 파일 저장도 함께 쓰세요.'),
+      auto.canFolder() ? [h('p', {}, d ? `백업 폴더: ${d.name}` : '백업 폴더가 없습니다'), h('p', { class: 'sub' }, d ? (ok ? `마지막 저장: ${when(s.outAt)} · 최근 7개 보관` : '브라우저가 폴더 접근을 막고 있습니다. 다시 허용해 주세요.') : `폴더를 한 번 고르면 그 안에 자동으로 저장합니다. ${tip}`),
+        d && !ok ? h('button', { class: 'btn pri', onclick: act(async () => { if (!await auto.folderOk(d, true)) return false; await auto.run(true); }, '자동 백업을 다시 시작했습니다.') }, '폴더 접근 허용') : h('button', { class: d ? 'btn' : 'btn pri', onclick: act(auto.pickFolder, '이 폴더에 자동으로 저장합니다.') }, d ? '폴더 바꾸기' : '백업 폴더 고르기'), d && h('button', { class: 'btn', onclick: act(auto.dropFolder, '폴더 연결을 해제했습니다. 저장된 파일은 그대로 있습니다.') }, '폴더 연결 해제')]
+        : [h('p', {}, o === 'ios' ? '파일 앱에 저장' : '파일로 저장'), h('p', { class: 'sub' }, `마지막 저장: ${when(s.outAt)}. ${o === 'ios' ? 'iOS는 웹앱이 파일 앱에 스스로 저장하는 것을 허용하지 않습니다.' : '이 브라우저는 폴더 자동 저장을 지원하지 않습니다. Chrome이나 Edge에서는 됩니다.'} 바뀐 내용이 있으면 7일마다 알려 드리고, 저장을 누르면 바로 저장합니다.`), h('button', { class: 'btn pri', disabled: !sn.length, onclick: act(auto.saveOut, '백업을 저장했습니다.') }, o === 'ios' ? '지금 파일 앱에 저장' : '지금 파일로 저장')],
+      sn.length > 0 && h('button', { class: 'btn', onclick: () => { const w = sheet('복사본에서 되돌리기', h('p', { class: 'sub' }, '고른 시점의 책 구성과 읽은 위치로 바뀝니다. 그 뒤에 추가한 책은 그대로 있습니다. 삭제한 PDF는 본문만 돌아옵니다.'), ...sn.map(x => h('button', { class: 'btn', onclick: async () => { w.close(); if (!await ask('되돌리기', `${when(x.at)} 복사본으로 되돌립니다.`, '되돌리기')) return; try { toast(`${await importAll(new File([x.buf], 'b.zip'))}권을 되돌렸습니다.`); } catch (e: any) { toast(e.message); } } }, `${when(x.at)} · ${x.ids.length}권`))); } }, '복사본에서 되돌리기')],
+    !per && navigator.storage?.persist ? h('button', { class: 'btn', onclick: async () => { const y = await navigator.storage.persist(); await route(); toast(y ? '기기 저장소 보호가 켜졌습니다.' : '브라우저가 아직 허용하지 않았습니다. 앱으로 설치해 쓰면 허용되는 경우가 많습니다.'); } }, '기기 저장소 보호 요청') : null);
+}
+
+fitViewport(); addEventListener('hashchange', route); history.scrollRestoration = 'manual'; route();
 addEventListener('dragover', e => e.preventDefault()); addEventListener('drop', e => { e.preventDefault(); const f = [...e.dataTransfer?.files || []]; if (f.length) doImport(f); });
 if ('serviceWorker' in navigator && import.meta.env.PROD) navigator.serviceWorker.register('./sw.js').then(r => {
   const ask = (w: ServiceWorker) => toast('새 버전이 있습니다.', ['적용', () => { navigator.serviceWorker.addEventListener('controllerchange', () => location.reload(), { once: true }); w.postMessage('skip'); }]);

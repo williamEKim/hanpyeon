@@ -20,8 +20,9 @@ export async function importAll(file: File): Promise<number> {
   if (lib.books.length && !n) throw new Error('백업에서 불러올 수 있는 책을 찾지 못했습니다.');
   return n;
 }
-export async function save(blob: Blob, name: string) {
+/** 저장했으면 true, 사용자가 취소했으면 false */
+export async function save(blob: Blob, name: string): Promise<boolean> {
   const f = new File([blob], name, { type: blob.type });
-  if (/iP(hone|ad)/.test(navigator.userAgent) && navigator.canShare?.({ files: [f] })) { try { await navigator.share({ files: [f] }); return; } catch (e: any) { if (e.name === 'AbortError') return; } }
-  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  if (/iP(hone|ad)/.test(navigator.userAgent) && navigator.canShare?.({ files: [f] })) { try { await navigator.share({ files: [f] }); return true; } catch (e: any) { if (e.name === 'AbortError') return false; } }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); return true;
 }

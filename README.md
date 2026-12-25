@@ -11,6 +11,15 @@ PDF·EPUB·DOCX·TXT 책을 연재물처럼 회차로 나눠 읽는 오프라인
 ## iPhone 설치
 Safari로 위 주소를 열고 **공유 → 홈 화면에 추가**를 누릅니다. 책은 홈 화면에 설치한 앱에서 넣어 주세요. Safari와 설치한 앱은 저장소가 다릅니다.
 
+## 자동 백업
+| 환경 | 앱 안 복사본 | 파일 백업 |
+|---|---|---|
+| Windows, macOS, Linux, Android의 Chrome·Edge | 자동 | 고른 폴더에 자동 저장 (폴더 선택을 지원하는 버전) |
+| iPhone, iPad | 자동 | 7일마다 알림, 한 번 눌러 파일 앱에 저장 |
+| Safari(Mac), Firefox | 자동 | 7일마다 알림, 한 번 눌러 다운로드 |
+
+원본 PDF는 자동 백업에 들어가지 않습니다. 필요하면 설정의 '직접 백업'에서 포함해 저장하세요.
+
 ## 제약
 스캔 PDF는 OCR이 먼저 필요합니다. DRM 전자책과 구형 .doc는 지원하지 않습니다. PDF의 그림과 표는 '원본 쪽 보기'에서 확인합니다.
 
@@ -26,6 +35,8 @@ Safari로 위 주소를 열고 **공유 → 홈 화면에 추가**를 누릅니�
 | `src/core/split.ts` | 분편, 직접 편집, LLM 프롬프트와 JSON 해석 |
 | `src/core/others.ts` | EPUB, DOCX, TXT |
 | `src/core/validate.ts` | 백업 파일 검사 |
+| `src/auto.ts` | 자동 백업 |
+| `src/viewport.ts` | iOS 홈 화면 앱 화면 보정 |
 | `src/main.ts` | 화면 |
 | `scripts/` | 자산 복사, 고지문, 서비스 워커 생성 |
 
