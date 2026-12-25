@@ -1,0 +1,40 @@
+# 한편씩
+
+PDF·EPUB·DOCX·TXT 책을 연재물처럼 회차로 나눠 읽는 오프라인 웹앱입니다.
+
+**https://read.wkim.dev**
+
+- 파일 목차, 제목 감지, 글자 수를 기준으로 자동 분편하고, 직접 합치거나 나눌 수 있습니다.
+- 책은 브라우저 저장소에만 저장되며 서버로 전송되지 않습니다.
+- 처음 한 번 열어 두면 오프라인에서도 책 추가와 읽기가 됩니다.
+
+## iPhone 설치
+Safari로 위 주소를 열고 **공유 → 홈 화면에 추가**를 누릅니다. 책은 홈 화면에 설치한 앱에서 넣어 주세요. Safari와 설치한 앱은 저장소가 다릅니다.
+
+## 제약
+스캔 PDF는 OCR이 먼저 필요합니다. DRM 전자책과 구형 .doc는 지원하지 않습니다. PDF의 그림과 표는 '원본 쪽 보기'에서 확인합니다.
+
+## 개발 (Node 22.18 이상)
+    npm ci
+    npm run dev      # 처음에는 npm run build를 한 번 실행
+    npm test
+    npm run build    # dist/ 생성
+
+| 위치 | 역할 |
+|---|---|
+| `src/core/pdf.ts` | PDF 글자 조각을 문단으로 복원 |
+| `src/core/split.ts` | 분편, 직접 편집, LLM 프롬프트와 JSON 해석 |
+| `src/core/others.ts` | EPUB, DOCX, TXT |
+| `src/core/validate.ts` | 백업 파일 검사 |
+| `src/main.ts` | 화면 |
+| `scripts/` | 자산 복사, 고지문, 서비스 워커 생성 |
+
+LLM 결과 형식: `{"starts":[{"b":블록번호,"t":"회차 제목"}]}`
+
+## 배포
+`release` 브랜치에 push하면 Vercel이 배포합니다.
+
+## 라이선스
+Apache License 2.0. Copyright 2026 William Dongyeon Kim (github.com/williamEKim)
+
+재배포할 때는 `LICENSE`와 `NOTICE`를 함께 넣어 주세요. 글꼴과 라이브러리는 각자의 라이선스를 따릅니다: `THIRD_PARTY_NOTICES.txt`, `licenses/`

@@ -1,0 +1,201 @@
+import './style.css';
+import type { Block, Method, Plan } from './core/types.ts';
+import { headingMarks, makePlan, mergeUp, parseLlm, prompts, rename, splitAt } from './core/split.ts';
+import { books, delBook, getBook, getFile, getText, putBook, type Book } from './db.ts';
+import { importFile, openPdf, renderPage } from './importer.ts';
+import { exportAll, importAll, save } from './backup.ts';
+
+/* ---------- 작은 도구 ---------- */
+type Kid = Node | string | number | null | undefined | false;
+function h(tag: string, props: Record<string, any> = {}, ...kids: (Kid | Kid[])[]): HTMLElement {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) { if (v == null || v === false) continue; if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else if (k === 'class') e.className = v; else if (k === 'style') e.style.cssText = v; else if (k in e && k !== 'list') (e as any)[k] = v; else e.setAttribute(k, v === true ? '' : v); }
+  e.append(...kids.flat().filter(k => k != null && k !== false).map(k => typeof k === 'number' ? String(k) : k as Node | string)); return e;
+}
+const P: Record<string, string> = {
+  back: 'M15 5l-7 7 7 7', next: 'M9 5l7 7-7 7', plus: 'M12 5v14M5 12h14', lib: 'M5 4h4v16H5zM10 4h4v16h-4zM15.5 5l3.8-1 3 15-3.8 1z', gear: 'M12 9a3 3 0 100 6 3 3 0 000-6zM19 12l2-1.5-2-3.5-2.4 1a7 7 0 00-1.7-1L14.5 4h-5l-.4 3a7 7 0 00-1.7 1L5 7 3 10.500 5 12l-2 1.500L5 17l2.400-1a7 7 0 001.700 1l.4 3h5l.4-3a7 7 0 001.700-1l2.400 1 2-3.500z',
+  list: 'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01', page: 'M6 3h9l4 4v14H6zM15 3v4h4', more: 'M12 6h.01M12 12h.01M12 18h.01', cut: 'M4 12h3M10.500 12h3M17 12h3M8 5l4 4 4-4M8 19l4-4 4 4', check: 'M5 12l5 5 9-10', x: 'M6 6l12 12M18 6L6 18', sort: 'M7 5v14M4 16l3 3 3-3M17 19V5M14 8l3-3 3 3',
+};
+const icon = (n: string) => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true'); const p = document.createElementNS(s.namespaceURI, 'path'); p.setAttribute('d', P[n]); s.append(p); return s as unknown as Node; };
+const ib = (n: string, label: string, onclick: (e: Event) => void, cls = '') => h('button', { class: 'ib ' + cls, 'aria-label': label, title: label, onclick }, icon(n));
+const app = document.getElementById('app')!;
+const fmt = (n: number) => n >= 10000 ? `${(n / 10000).toFixed(n >= 100000 ? 0 : 1)}만자` : `${n.toLocaleString()}자`;
+const mins = (n: number) => { const m = Math.max(1, Math.round(n / 600)); return m >= 60 ? `${Math.floor(m / 60)}시간${m % 60 ? ` ${m % 60}분` : ''}` : `${m}분`; };
+let toastT = 0, toastAt = 0;
+function toast(s: string, act?: [string, () => void]) { document.querySelector('.toast')?.remove(); const t = h('div', { class: 'toast', role: 'status' }, h('span', {}, s), act && h('button', { onclick: () => { t.remove(); act[1](); } }, act[0])); document.body.append(t); toastAt = Date.now(); clearTimeout(toastT); if (!act) toastT = window.setTimeout(() => t.remove(), 3500); }
+function sheet(title: string, ...body: Kid[]): { close: () => void; el: HTMLElement } {
+  const back = document.activeElement as HTMLElement | null, close = () => { w.remove(); document.removeEventListener('keydown', esc); back?.focus?.({ preventScroll: true }); }, esc = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
+  const el = h('div', { class: 'sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': title, tabIndex: -1 }, h('div', { class: 'sheet-h' }, h('h2', {}, title), ib('x', '닫기', close)), h('div', { class: 'sheet-b' }, ...body));
+  const w = h('div', { class: 'dim', onclick: (e: Event) => { if (e.target === w) close(); } }, el); document.body.append(w); document.addEventListener('keydown', esc); el.focus({ preventScroll: true }); return { close, el };
+}
+function ask(title: string, text: string, ok: string, danger = false): Promise<boolean> { return new Promise(r => { const s = sheet(title, h('p', { class: 'sub' }, text), h('div', { class: 'row2' }, h('button', { class: 'btn', onclick: () => { s.close(); r(false); } }, '취소'), h('button', { class: 'btn ' + (danger ? 'danger' : 'pri'), onclick: () => { s.close(); r(true); } }, ok))); }); }
+
+/* ---------- 설정 ---------- */
+const DEF = { font: 'pretendard', size: 18, lh: 1.85, pad: 22, gap: 0.9, indent: false, just: false, theme: 'dark', target: 5000, desc: false };
+type Cfg = typeof DEF; let cfg: Cfg = { ...DEF };
+try { cfg = { ...DEF, ...JSON.parse(localStorage.getItem('cfg') || '{}') }; } catch { /* 기본값 사용 */ }
+const setCfg = (p: Partial<Cfg>) => { cfg = { ...cfg, ...p }; try { localStorage.setItem('cfg', JSON.stringify(cfg)); } catch { /* 저장 불가 */ } paint(); };
+const FONTS: [string, string, string][] = [['pretendard', '프리텐다드', "'Pretendard Variable',sans-serif"], ['ridi', '리디바탕', "'RIDIBatang',serif"], ['nanum', '나눔명조', "'Nanum Myeongjo Web',serif"], ['sys', '기본 고딕', "-apple-system,'Apple SD Gothic Neo',sans-serif"]];
+const THEMES: [string, string, string, string][] = [['dark', '다크', '#17171a', '#cfcfd6'], ['black', '블랙', '#000000', '#b9b9c0'], ['sepia', '세피아', '#f3ead9', '#43382a'], ['light', '라이트', '#ffffff', '#222226']];
+function paint() { const r = document.documentElement.style, f = FONTS.find(x => x[0] === cfg.font) || FONTS[0], t = THEMES.find(x => x[0] === cfg.theme) || THEMES[0]; r.setProperty('--rf', f[2]); r.setProperty('--rs', cfg.size + 'px'); r.setProperty('--rl', String(cfg.lh)); r.setProperty('--rp', cfg.pad + 'px'); r.setProperty('--rg', cfg.gap + 'em'); r.setProperty('--ri', cfg.indent ? '1em' : '0'); r.setProperty('--ra', cfg.just ? 'justify' : 'left'); r.setProperty('--rb', t[2]); r.setProperty('--rc', t[3]); }
+paint();
+
+/* ---------- 읽음 기록: 블록 구간으로 저장해 다시 나눠도 유지된다 ---------- */
+const addRead = (r: [number, number][], s: number, e: number): [number, number][] => { const a = [...r, [s, e] as [number, number]].sort((x, y) => x[0] - y[0]), o: [number, number][] = []; for (const x of a) { const l = o.at(-1); if (l && x[0] <= l[1]) l[1] = Math.max(l[1], x[1]); else o.push([...x]); } return o; };
+const isRead = (b: Book, e: { start: number; end: number }) => b.read.some(r => r[0] <= e.start && r[1] >= e.end);
+const epAt = (p: Plan, b: number) => Math.max(0, p.episodes.findIndex(e => b >= e.start && b < e.end));
+const pctRead = (b: Book) => { const t = b.plan.episodes.reduce((a, e) => a + e.chars, 0) || 1; return Math.round(b.plan.episodes.filter(e => isRead(b, e)).reduce((a, e) => a + e.chars, 0) / t * 100); };
+const cover = (b: Book, cls = '') => h('div', { class: 'cover ' + cls }, b.cover ? h('img', { src: b.cover, alt: '', loading: 'lazy' }) : h('span', {}, b.title));
+const USED: Record<string, string> = { outline: '파일 목차', headings: '제목 감지', length: '글자 수', llm: 'AI 결과', manual: '직접 편집' };
+
+/* ---------- 라우터 ---------- */
+let leave: (() => void) | null = null, tick = 0; const scrolls = new Map<string, number>(); let lastHash = '';
+const go = (x: string) => { location.hash = x; };
+async function route() {
+  leave?.(); leave = null; if (lastHash) scrolls.set(lastHash, scrollY); const cur = location.hash || '#/'; lastHash = cur; const my = ++tick;
+  document.querySelectorAll('.dim,.orig').forEach(d => d.remove()); if (Date.now() - toastAt > 1000 && !document.querySelector('.toast button')) document.querySelector('.toast')?.remove();
+  const [, v, id, x] = cur.split('/'); let el: HTMLElement | null = null;
+  try {
+    if (v === 'b' && id) { const b = await getBook(id); if (b) el = x === 'edit' ? await viewEdit(b) : viewBook(b); }
+    else if (v === 'r' && id) { const b = await getBook(id), t = b && await getText(id); if (b && t && b.plan.episodes[+x]) { if (my !== tick) return; viewReader(b, t, +x); return; } }
+    else if (v === 'settings') el = await viewSettings();
+    if (!el) { if (v) { history.replaceState(null, '', '#/'); lastHash = '#/'; } el = await viewLib(); }
+  } catch (e: any) { el = h('main', { class: 'pg' }, h('p', { class: 'empty' }, '저장소를 열지 못했습니다. 사생활 보호 모드라면 일반 모드에서 열어 주세요. ' + (e?.message || ''))); }
+  if (my !== tick) return; document.body.className = ''; app.replaceChildren(el); scrollTo(0, scrolls.get(lastHash) || 0);
+}
+const tabs = (on: string) => h('nav', { class: 'tabs' }, h('a', { href: '#/', class: on === 'lib' ? 'on' : '' }, icon('lib'), '서재'), h('a', { href: '#/settings', class: on === 'set' ? 'on' : '' }, icon('gear'), '설정'));
+
+/* ---------- 서재 ---------- */
+let filter = 0;
+async function viewLib() {
+  const all = (await books()).sort((a, b) => (b.opened || b.added) - (a.opened || a.added)), last = all.find(b => b.opened && b.pos);
+  const shown = all.filter(b => !filter || (filter === 1 ? pctRead(b) < 100 && b.opened : pctRead(b) === 100));
+  return h('main', { class: 'pg' }, h('header', { class: 'top' }, h('h1', { class: 'logo' }, '한편씩'), h('button', { class: 'btn pri sm', onclick: pick }, icon('plus'), '책 추가')),
+    last && (() => { const i = epAt(last.plan, last.pos!.b), e = last.plan.episodes[i]; return h('a', { class: 'hero', href: `#/r/${last.id}/${i}` }, cover(last), h('div', { class: 'grow' }, h('small', {}, '이어보기'), h('strong', {}, last.title), h('span', { class: 'ep' }, `EP.${i + 1}`), h('span', { class: 'sub clip' }, e.title), h('div', { class: 'bar' }, h('i', { style: `width:${pctRead(last)}%` })))); })(),
+    all.length ? h('div', { class: 'chips' }, ['전체', '읽는 중', '완독'].map((t, i) => h('button', { class: i === filter ? 'on' : '', 'aria-pressed': String(i === filter), onclick: () => { filter = i; route(); } }, t))) : null,
+    all.length ? shown.length ? h('div', { class: 'grid' }, shown.map(b => h('a', { href: `#/b/${b.id}`, class: 'cell' }, cover(b), h('strong', { class: 'clip2' }, b.title), h('span', { class: 'sub' }, `${b.plan.episodes.length}화 · ${pctRead(b)}%`)))) : h('p', { class: 'empty' }, '해당하는 책이 없습니다.')
+      : h('div', { class: 'empty' }, h('strong', {}, '아직 책이 없습니다'), h('p', {}, 'PDF를 넣으면 회차로 나눠 드립니다.', h('br'), '파일은 이 기기 밖으로 나가지 않습니다.'), h('button', { class: 'btn pri', onclick: pick }, '첫 책 추가하기'), h('p', { class: 'sub' }, 'PDF · EPUB · DOCX · TXT')), tabs('lib'));
+}
+function chooseFile(accept: string, multi: boolean, cb: (f: File[]) => void) { const i = h('input', { type: 'file', accept, multiple: multi, style: 'display:none' }) as HTMLInputElement; i.addEventListener('change', () => { const f = [...i.files || []]; i.remove(); if (f.length) cb(f); }); document.body.append(i); i.click(); }
+const pick = () => chooseFile('.pdf,.epub,.docx,.txt,application/pdf,application/epub+zip', true, doImport);
+let busy = false;
+async function doImport(fs: File[]) {
+  if (busy) return; busy = true; const msg = h('p', {}, '준비 중'), bar = h('i', { style: 'width:0' }), w = h('div', { class: 'dim busy', role: 'status' }, h('div', { class: 'card' }, h('div', { class: 'sub clip nm' }), msg, h('div', { class: 'bar' }, bar))); document.body.append(w);
+  let ok: Book | null = null; const errs: string[] = [];
+  for (const f of fs) { w.querySelector('.nm')!.textContent = f.name; try { const r = await importFile(f, cfg.target, (s, p) => { msg.textContent = s; if (p !== undefined) bar.style.width = p * 100 + '%'; }); ok = r.book; if (fs.length === 1) toast(r.dup ? '이미 서재에 있는 책입니다.' : `${r.book.plan.episodes.length}화로 나눴습니다. (${USED[r.book.plan.used]} 기준)`); } catch (e: any) { errs.push(`${f.name}: ${e.name === 'QuotaExceededError' ? '저장 공간이 부족합니다.' : e.message}`); } }
+  w.remove(); busy = false; navigator.storage?.persist?.().catch(() => {});
+  if (fs.length === 1 && ok) go(`#/b/${ok.id}`); else await route();
+  if (errs.length) sheet('추가하지 못한 파일', ...errs.map(e => h('p', { class: 'sub' }, e))); else if (fs.length > 1) toast(`${fs.length}권을 추가했습니다.`);
+}
+
+/* ---------- 작품 홈 ---------- */
+function viewBook(b: Book) {
+  const eps = b.plan.episodes, cur = b.pos ? epAt(b.plan, b.pos.b) : -1, list = h('ol', { class: 'eps' });
+  const fill = () => list.replaceChildren(...(cfg.desc ? [...eps.keys()].reverse() : [...eps.keys()]).map(i => { const e = eps[i], rd = isRead(b, e); return h('li', {}, h('a', { href: `#/r/${b.id}/${i}`, class: (rd ? 'rd ' : '') + (i === cur ? 'cur' : ''), 'aria-current': i === cur ? 'true' : null }, h('span', { class: 'ep' }, `EP.${i + 1}`), h('span', { class: 'grow' }, h('strong', { class: 'clip2' }, e.title), h('span', { class: 'sub' }, `${fmt(e.chars)} · ${mins(e.chars)}`)), i === cur ? h('em', {}, '읽는 중') : rd ? h('em', { class: 'ok', 'aria-label': '읽음' }, icon('check')) : null)); }));
+  fill(); const srt = h('button', { class: 'txt', onclick: () => { setCfg({ desc: !cfg.desc }); lab.textContent = cfg.desc ? '최신화부터' : '첫화부터'; fill(); } }, icon('sort')), lab = h('span', {}, cfg.desc ? '최신화부터' : '첫화부터'); srt.append(lab);
+  const menu = () => { const ti = h('input', { value: b.title, 'aria-label': '제목' }) as HTMLInputElement, au = h('input', { value: b.author, 'aria-label': '저자', placeholder: '저자' }) as HTMLInputElement; const s = sheet('책 정보', h('label', {}, '제목', ti), h('label', {}, '저자', au), h('button', { class: 'btn pri', onclick: async () => { b.title = ti.value.trim() || b.title; b.author = au.value.trim(); await putBook(b); s.close(); route(); } }, '저장'), h('button', { class: 'btn', onclick: async () => { s.close(); if (await ask('읽은 기록 지우기', '이 책의 읽은 회차와 이어보기 위치를 지웁니다.', '지우기')) { b.read = []; b.pos = null; await putBook(b); route(); } } }, '읽은 기록 지우기'), h('button', { class: 'btn danger', onclick: async () => { s.close(); if (await ask('책 삭제', `"${b.title}"을 이 기기에서 삭제합니다. 되돌릴 수 없습니다.`, '삭제', true)) { await delBook(b.id); go('#/'); } } }, '책 삭제')); };
+  return h('main', { class: 'pg book' }, h('header', { class: 'top flo' }, ib('back', '서재로', () => go('#/')), h('span', { class: 'grow' }), ib('more', '책 정보와 삭제', menu)),
+    h('section', { class: 'bh' }, b.cover && h('div', { class: 'bg', style: `background-image:url("${b.cover}")` }), cover(b, 'lg'), h('div', { class: 'grow' }, h('h1', {}, b.title), b.author && h('p', {}, b.author), h('p', { class: 'sub' }, `총 ${eps.length}화 · ${fmt(b.chars)}`), h('p', { class: 'sub' }, `다 읽는 데 약 ${mins(b.chars)}`), h('div', { class: 'tags' }, h('span', {}, b.kind.toUpperCase()), b.pages ? h('span', {}, `${b.pages}쪽`) : null, h('span', {}, USED[b.plan.used])))),
+    b.warnings.map(w => h('p', { class: 'warn' }, w)),
+    h('div', { class: 'cta' }, h('a', { class: 'btn pri', href: `#/r/${b.id}/${Math.max(0, cur)}` }, cur < 0 ? '첫화 보기' : `EP.${cur + 1} 이어보기`), h('a', { class: 'btn', href: `#/b/${b.id}/edit` }, icon('cut'), '분편 조정')),
+    h('div', { class: 'lh' }, h('h2', {}, `회차 `, h('b', {}, eps.length)), srt), list);
+}
+
+/* ---------- 분편 조정 ---------- */
+async function viewEdit(b: Book) {
+  const blocks = await getText(b.id) || [], doc = { blocks, outline: b.outline }, hasO = new Set(b.outline.map(o => o.b)).size > 1, nh = headingMarks(blocks).length;
+  const list = h('ol', { class: 'eps edit' }), sum = h('p', { class: 'sub' }), opts = h('div', { class: 'opts' });
+  const set = async (p: Plan) => { b.plan = p; await putBook(b); draw(); };
+  const re = async (m: Method, target = b.plan.target, depth = b.plan.depth) => { if (/manual|llm/.test(b.plan.used) && !await ask('다시 나누기', '직접 고친 회차나 AI 결과가 사라집니다. 읽던 위치는 유지됩니다.', '다시 나누기')) { draw(); return; } await set(makePlan(doc, m, target, depth)); };
+  const M: [Method, string, boolean][] = [['auto', '자동', true], ['outline', '파일 목차', hasO], ['headings', '제목 감지', nh > 1], ['length', '글자 수', true]];
+  function draw() {
+    const p = b.plan, marks = p.used === 'outline' ? b.outline : p.used === 'headings' ? headingMarks(blocks) : [], lvs = [...new Set(marks.map(m => m.lv))].sort();
+    const out = h('output', {}, `약 ${p.target.toLocaleString()}자`);
+    opts.replaceChildren(h('div', { class: 'seg' }, M.map(([m, t, en]) => h('button', { disabled: !en, class: p.method === m ? 'on' : '', 'aria-pressed': String(p.method === m), onclick: () => re(m, p.target, 0) }, t))),
+      h('label', { class: 'rng' }, h('span', {}, '한 화 길이 ', out), h('input', { type: 'range', min: 1500, max: 15000, step: 500, value: p.target, oninput: (e: any) => { out.textContent = `약 ${(+e.target.value).toLocaleString()}자`; }, onchange: (e: any) => { setCfg({ target: +e.target.value }); re(/manual|llm/.test(p.method) ? 'auto' : p.method, +e.target.value); } })),
+      lvs.length > 1 ? h('div', { class: 'seg' }, [0, ...lvs].map(d => h('button', { class: p.depth === d ? 'on' : '', 'aria-pressed': String(p.depth === d), onclick: () => re(p.method, p.target, d) }, d ? `${d}단계까지` : '깊이 자동'))) : '' as any,
+      h('button', { class: 'btn', onclick: llm }, 'AI로 나누기'));
+    sum.textContent = `${USED[p.used]} 기준 · 총 ${p.episodes.length}화. 회차를 누르면 이름 변경, 합치기, 나누기를 할 수 있습니다.`;
+    list.replaceChildren(...p.episodes.map((e, i) => h('li', {}, h('button', { onclick: () => one(i) }, h('span', { class: 'ep' }, `EP.${i + 1}`), h('span', { class: 'grow' }, h('strong', { class: 'clip2' }, e.title), h('span', { class: 'sub clip' }, `${fmt(e.chars)}${blocks[e.start]?.pg !== undefined ? ` · ${blocks[e.start].pg! + 1}쪽부터` : ''}`)), icon('more')))));
+  }
+  function one(i: number) {
+    const e = b.plan.episodes[i], n = h('input', { value: e.title, 'aria-label': '회차 제목' }) as HTMLInputElement;
+    const s = sheet(`EP.${i + 1}`, h('label', {}, '제목', n), h('button', { class: 'btn pri', onclick: () => { s.close(); set(rename(b.plan, blocks, i, n.value.trim() || e.title)); } }, '제목 저장'), i > 0 && h('button', { class: 'btn', onclick: () => { s.close(); set(mergeUp(b.plan, blocks, i)); } }, '앞 회차에 합치기'), h('button', { class: 'btn', onclick: () => { s.close(); cutAt(i); } }, '이 안에서 나누기'));
+  }
+  function cutAt(i: number) {
+    const e = b.plan.episodes[i], rows: HTMLElement[] = []; for (let k = e.start + 1; k < e.end; k++) { const x = blocks[k]; rows.push(h('button', { class: 'cutrow' + (x.t === 'h' ? ' hd' : ''), onclick: () => { s.close(); set(splitAt(b.plan, blocks, i, k, x.t === 'h' ? x.s.slice(0, 80) : `${e.title.replace(/\s*\(\d+\/\d+\)$/, '')} (이어서)`)); } }, x.s.slice(0, 90))); }
+    const s = sheet('어느 문단부터 새 회차로 할까요?', ...rows);
+  }
+  function llm() {
+    let big = false; const parts = h('div', { class: 'parts' }), ta = h('textarea', { rows: 5, placeholder: '{"starts":[{"b":12,"t":"제1장 …"}]}', 'aria-label': 'AI가 출력한 JSON' }) as HTMLTextAreaElement, er = h('p', { class: 'err', role: 'alert' });
+    const fill = () => { const ps = prompts(b.title, blocks, big ? 30000 : 2000); parts.replaceChildren(h('div', { class: 'seg' }, ['작은 로컬 모델', '큰 모델'].map((t, k) => h('button', { class: +big === k ? 'on' : '', onclick: () => { big = !!k; fill(); } }, t))), ...ps.map((p, k) => h('button', { class: 'btn', onclick: async (ev: any) => { try { await navigator.clipboard.writeText(p); ev.target.textContent = `복사됨 (${k + 1}/${ps.length})`; } catch { sheet('프롬프트', h('textarea', { rows: 12, readOnly: true, value: p })); } } }, `프롬프트 복사 (${k + 1}/${ps.length})`))); }; fill();
+    const s = sheet('AI로 나누기', h('p', { class: 'sub' }, '제목일 수 있는 줄만 프롬프트로 만듭니다. LLM Hub 같은 앱에 붙여넣고, 나온 JSON을 아래에 넣으세요. 프롬프트가 여러 개면 결과를 모두 이어 붙이면 됩니다.'), parts, h('label', {}, 'AI 결과 (JSON)', ta), h('button', { class: 'btn', onclick: () => chooseFile('.json,.txt,application/json', true, async fs => { ta.value += (await Promise.all(fs.map(f => f.text()))).join('\n'); }) }, 'JSON 파일 열기'), er, h('button', { class: 'btn pri', onclick: () => { try { const m = parseLlm(ta.value, blocks); s.close(); set(makePlan(doc, 'llm', b.plan.target, 0, m)); toast(`AI가 고른 ${m.length}곳을 기준으로 나눴습니다.`); } catch (e: any) { er.textContent = e.message; } } }, '적용'));
+  }
+  draw(); return h('main', { class: 'pg' }, h('header', { class: 'top' }, ib('back', '작품으로', () => go(`#/b/${b.id}`)), h('h1', { class: 'clip grow' }, '분편 조정')), opts, sum, list);
+}
+
+/* ---------- 뷰어 ---------- */
+let pdfCache: { id: string; pdf: any } | null = null;
+function viewReader(b: Book, blocks: Block[], i: number) {
+  const eps = b.plan.episodes, e = eps[i], art = h('article', { class: 'txtb' }); document.body.className = 'reading';
+  const first = blocks[e.start], skip = first?.t === 'h' && e.title.startsWith(first.s.slice(0, 20)) ? e.start + 1 : e.start;
+  const nodes: [number, HTMLElement][] = [];
+  for (let k = skip; k < e.end; k++) { const x = blocks[k], n = h(x.t === 'h' ? 'h3' : 'p', { class: x.t }, x.s); nodes.push([k, n]); art.append(n); }
+  const nav = (d: number) => { const j = i + d; if (j < 0) return toast('첫 회차입니다.'); if (j >= eps.length) return toast('마지막 회차입니다.'); if (d > 0) done(); target = j; location.replace(`#/r/${b.id}/${j}`); };
+  let target = -1;
+  const bar = h('i', {}), pctEl = h('span', {}, '0%');
+  const top = h('header', { class: 'rt' }, ib('back', '회차 목록으로', () => { flush(); location.replace(`#/b/${b.id}`); }), h('div', { class: 'grow' }, h('strong', { class: 'clip' }, e.title), h('span', { class: 'sub clip' }, `EP.${i + 1} · ${b.title}`)), b.file && ib('page', '원본 쪽 보기', () => original()));
+  const bot = h('footer', { class: 'rb' }, h('div', { class: 'bar' }, bar), h('div', { class: 'rbn' }, h('button', { onclick: () => nav(-1), disabled: i === 0 }, icon('back'), '이전화'), h('button', { onclick: toc }, icon('list'), '목록'), pctEl, h('button', { onclick: opts }, icon('gear'), '설정'), h('button', { onclick: () => nav(1), disabled: i === eps.length - 1 }, '다음화', icon('next'))));
+  const end = h('section', { class: 'fin' }, h('p', { class: 'sub' }, `EP.${i + 1} 끝`), i < eps.length - 1 ? h('button', { class: 'btn pri nx', onclick: () => nav(1) }, h('span', { class: 'grow' }, h('small', {}, `다음화 EP.${i + 2}`), h('strong', { class: 'clip' }, eps[i + 1].title)), icon('next')) : h('p', {}, '마지막 회차입니다.'), h('button', { class: 'btn', onclick: () => { flush(); location.replace(`#/b/${b.id}`); } }, '회차 목록'));
+  const root = h('main', { class: 'rd-pg' }, top, h('div', { class: 'rh' }, h('span', {}, `EP.${i + 1}`), h('h1', {}, e.title)), art, end, bot);
+  app.replaceChildren(root);
+  const ui = (on: boolean) => document.body.classList.toggle('ui', on); ui(true); let hide = window.setTimeout(() => ui(false), 2200);
+  art.addEventListener('click', () => { if (String(getSelection())) return; clearTimeout(hide); ui(!document.body.classList.contains('ui')); });
+  const here = () => { const y = 80; let lo = 0, hi = nodes.length - 1; while (lo < hi) { const m = (lo + hi) >> 1; nodes[m][1].getBoundingClientRect().bottom > y ? hi = m : lo = m + 1; } const n = nodes[lo]; if (!n) return { b: e.start, f: 0 }; const r = n[1].getBoundingClientRect(); return { b: n[0], f: Math.min(1, Math.max(0, (y - r.top) / (r.height || 1))) }; };
+  let t = 0, dead = false, ready = false, ly = 0, quiet = 0;
+  const done = () => { b.read = addRead(b.read, e.start, e.end); };
+  const flush = () => { if (dead || !ready) return; b.pos = here(); b.opened = Date.now(); putBook(b); };
+  const prog = () => { const a = art.getBoundingClientRect(), p = Math.min(1, Math.max(0, (innerHeight - a.top) / a.height)); bar.style.width = p * 100 + '%'; pctEl.textContent = Math.round(p * 100) + '%'; if (ready && p >= 0.995 && !isRead(b, e)) done(); };
+  const onS = () => { prog(); if (performance.now() < quiet) ly = scrollY; else if (ready && Math.abs(scrollY - ly) > 40) { if (scrollY > ly) { clearTimeout(hide); ui(false); } ly = scrollY; } clearTimeout(t); t = window.setTimeout(flush, 400); };
+  const onV = () => { if (document.visibilityState === 'hidden') flush(); }, onK = (k: KeyboardEvent) => { if (document.querySelector('.dim')) return; if (k.key === 'ArrowLeft') nav(-1); if (k.key === 'ArrowRight') nav(1); };
+  addEventListener('scroll', onS, { passive: true }); document.addEventListener('visibilitychange', onV); addEventListener('pagehide', flush); addEventListener('keydown', onK);
+  leave = () => { clearTimeout(t); clearTimeout(hide); if (target >= 0) { b.pos = { b: eps[target].start, f: 0 }; b.opened = Date.now(); putBook(b); } else flush(); dead = true; removeEventListener('scroll', onS); document.removeEventListener('visibilitychange', onV); removeEventListener('pagehide', flush); removeEventListener('keydown', onK); document.body.className = ''; };
+  const restore = (p: { b: number; f: number }) => { const n = nodes.find(x => x[0] >= p.b)?.[1]; if (n && p.b > skip) { const r = n.getBoundingClientRect(); scrollTo(0, scrollY + r.top + r.height * p.f - 80); } else scrollTo(0, 0); ly = scrollY; };
+  const at = b.pos && b.pos.b >= e.start && b.pos.b < e.end ? { ...b.pos } : null;
+  scrollTo(0, 0); const begin = () => { if (dead) return; if (at) restore(at); ly = scrollY; ready = true; prog(); flush(); };
+  (document.fonts?.ready ?? Promise.resolve()).then(() => requestAnimationFrame(begin));
+  const keep = (f: () => void) => { quiet = performance.now() + 500; const p = here(); f(); requestAnimationFrame(() => restore(p)); };
+  function toc() { const s = sheet(`회차 ${eps.length}`, h('ol', { class: 'eps' }, eps.map((x, k) => h('li', {}, h('button', { class: (isRead(b, x) ? 'rd ' : '') + (k === i ? 'cur' : ''), onclick: () => { s.close(); if (k !== i) { target = k; location.replace(`#/r/${b.id}/${k}`); } } }, h('span', { class: 'ep' }, `EP.${k + 1}`), h('strong', { class: 'grow clip' }, x.title)))))); s.el.querySelector('.cur')?.scrollIntoView({ block: 'center' }); }
+  function opts() {
+    const body = h('div', { class: 'ro' }), step = (lab: string, val: string, dn: () => void, up: () => void) => h('div', { class: 'stp' }, h('span', { class: 'grow' }, lab), h('button', { 'aria-label': lab + ' 줄이기', onclick: () => { keep(dn); draw(); } }, '−'), h('b', {}, val), h('button', { 'aria-label': lab + ' 늘리기', onclick: () => { keep(up); draw(); } }, '+')), cl = (v: number, a: number, z: number) => Math.min(z, Math.max(a, +v.toFixed(2)));
+    const draw = () => body.replaceChildren(h('div', { class: 'ths' }, THEMES.map(([k, n, bg, fg]) => h('button', { style: `background:${bg};color:${fg}`, class: cfg.theme === k ? 'on' : '', 'aria-pressed': String(cfg.theme === k), onclick: () => { setCfg({ theme: k }); draw(); } }, n))), h('div', { class: 'fts' }, FONTS.map(([k, n, f]) => h('button', { style: `font-family:${f}`, class: cfg.font === k ? 'on' : '', 'aria-pressed': String(cfg.font === k), onclick: () => { keep(() => setCfg({ font: k })); draw(); } }, n))),
+      step('글자 크기', String(cfg.size), () => setCfg({ size: cl(cfg.size - 1, 12, 34) }), () => setCfg({ size: cl(cfg.size + 1, 12, 34) })), step('줄 간격', cfg.lh.toFixed(2), () => setCfg({ lh: cl(cfg.lh - .1, 1.3, 2.8) }), () => setCfg({ lh: cl(cfg.lh + .1, 1.3, 2.8) })), step('문단 간격', cfg.gap.toFixed(1), () => setCfg({ gap: cl(cfg.gap - .3, 0, 3) }), () => setCfg({ gap: cl(cfg.gap + .3, 0, 3) })), step('좌우 여백', String(cfg.pad), () => setCfg({ pad: cl(cfg.pad - 4, 6, 60) }), () => setCfg({ pad: cl(cfg.pad + 4, 6, 60) })),
+      ...([['indent', '첫 줄 들여쓰기'], ['just', '양쪽 맞춤']] as const).map(([k, n]) => h('label', { class: 'stp' }, h('span', { class: 'grow' }, n), h('input', { type: 'checkbox', checked: cfg[k], onchange: () => keep(() => setCfg({ [k]: !cfg[k] })) }))));
+    draw(); sheet('보기 설정', body);
+  }
+  async function original() {
+    let n = (blocks[here().b]?.pg ?? 0) + 1, z = 1, my = 0; const box = h('div', { class: 'ob' }, '원본을 여는 중'), lab = h('span', {}, '');
+    const w = h('div', { class: 'orig', role: 'dialog', 'aria-label': '원본 쪽' }, h('header', {}, ib('x', '닫기', () => w.remove()), h('span', { class: 'grow' }), ib('back', '앞쪽', () => { if (n > 1) { n--; show(); } }), lab, ib('next', '뒤쪽', () => { if (n < b.pages) { n++; show(); } }), h('span', { class: 'grow' }), h('button', { class: 'btn sm', onclick: () => { z = z === 1 ? 2 : 1; show(); } }, '확대')), box); document.body.append(w);
+    const show = async () => { const k = ++my; lab.textContent = `${n} / ${b.pages}`; try { if (pdfCache?.id !== b.id) { pdfCache?.pdf.loadingTask.destroy(); pdfCache = null; const f = await getFile(b.id); if (!f) throw 0; pdfCache = { id: b.id, pdf: await openPdf(f) }; } const c = await renderPage(pdfCache.pdf, n, Math.min(2400, innerWidth * z * Math.min(devicePixelRatio, z === 1 ? 3 : 2))); if (k !== my) return; c.style.width = z * 100 + '%'; box.replaceChildren(c); } catch { box.textContent = '원본을 열지 못했습니다.'; } }; show();
+  }
+}
+
+/* ---------- 설정 ---------- */
+async function viewSettings() {
+  const est = await navigator.storage?.estimate?.().catch(() => null), per = await navigator.storage?.persisted?.().catch(() => false), inc = h('input', { type: 'checkbox' }) as HTMLInputElement;
+  const mb = (n = 0) => n > 1e9 ? (n / 1e9).toFixed(1) + 'GB' : Math.round(n / 1e6) + 'MB', standalone = matchMedia('(display-mode: standalone)').matches || (navigator as any).standalone;
+  return h('main', { class: 'pg' }, h('header', { class: 'top' }, h('h1', {}, '설정')),
+    !standalone && h('section', { class: 'card' }, h('h2', {}, 'iPhone에 설치하기'), h('p', { class: 'sub' }, 'Safari에서 공유 버튼을 누르고 "홈 화면에 추가"를 선택하세요. 설치한 앱의 서재는 Safari의 서재와 따로 저장되므로, 설치한 다음에 책을 넣으세요.')),
+    h('section', { class: 'card' }, h('h2', {}, '백업'), h('p', { class: 'sub' }, '본문, 회차 구성, 읽은 위치를 파일 하나로 저장합니다. 기기를 옮길 때도 이 파일을 쓰세요.'), h('label', { class: 'stp' }, h('span', { class: 'grow' }, '원본 PDF도 포함 (용량이 커집니다)'), inc),
+      h('div', { class: 'row2' }, h('button', { class: 'btn pri', onclick: async (e: any) => { const t = e.currentTarget; t.disabled = true; try { const bl = await exportAll(inc.checked); const nm = `hanpyeon-${new Date().toISOString().slice(0, 10)}.zip`; const s = sheet('백업 준비 완료', h('p', { class: 'sub' }, `${nm} · ${mb(bl.size) === '0MB' ? '1MB 미만' : mb(bl.size)}`), h('button', { class: 'btn pri', onclick: () => { save(bl, nm); s.close(); } }, '파일로 저장')); } catch (x: any) { toast('백업하지 못했습니다. ' + x.message); } t.disabled = false; } }, '백업 만들기'), h('button', { class: 'btn', onclick: () => chooseFile('.zip,application/zip', false, async ([f]) => { if (!await ask('백업 불러오기', '같은 책이 있으면 백업의 회차 구성과 읽은 위치로 바뀝니다.', '불러오기')) return; try { toast(`${await importAll(f)}권을 불러왔습니다.`); } catch (x: any) { toast(x.message); } }) }, '불러오기'))),
+    h('section', { class: 'card' }, h('h2', {}, '저장 공간'), h('p', { class: 'sub' }, `${mb(est?.usage)} 사용 중 · ${per ? '자동 삭제 방지됨' : '기기 공간이 부족하면 지워질 수 있으니 백업해 두세요.'}`), h('p', { class: 'sub' }, '책과 기록은 이 기기에만 저장되며 서버로 보내지 않습니다.')),
+    h('section', { class: 'card' }, h('h2', {}, '라이선스'), h('p', { class: 'sub' }, '한편씩 © 2026 William Dongyeon Kim · Apache License 2.0'), h('p', { class: 'sub' }, '글꼴: 프리텐다드, 리디바탕, 나눔명조 (SIL OFL 1.1)'), h('button', { class: 'btn', onclick: async () => { const t = await fetch('./notices.txt').then(r => r.text()).catch(() => '고지문을 열지 못했습니다.'); sheet('오픈소스 고지', h('pre', { class: 'lic' }, t)); } }, '오픈소스 고지 보기')), tabs('set'));
+}
+
+addEventListener('hashchange', route); history.scrollRestoration = 'manual'; route();
+addEventListener('dragover', e => e.preventDefault()); addEventListener('drop', e => { e.preventDefault(); const f = [...e.dataTransfer?.files || []]; if (f.length) doImport(f); });
+if ('serviceWorker' in navigator && import.meta.env.PROD) navigator.serviceWorker.register('./sw.js').then(r => {
+  const ask = (w: ServiceWorker) => toast('새 버전이 있습니다.', ['적용', () => { navigator.serviceWorker.addEventListener('controllerchange', () => location.reload(), { once: true }); w.postMessage('skip'); }]);
+  if (r.waiting && navigator.serviceWorker.controller) ask(r.waiting);
+  r.addEventListener('updatefound', () => { const w = r.installing; w?.addEventListener('statechange', () => { if (w.state === 'installed' && navigator.serviceWorker.controller) ask(w); }); });
+}).catch(() => {});

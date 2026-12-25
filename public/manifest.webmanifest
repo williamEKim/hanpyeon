@@ -1,0 +1,1 @@
+{"name":"한편씩","short_name":"한편씩","description":"책을 회차로 나눠 읽는 오프라인 리더","lang":"ko","start_url":"./","scope":"./","display":"standalone","background_color":"#111113","theme_color":"#111113","icons":[{"src":"icon-192.png","sizes":"192x192","type":"image/png"},{"src":"icon-512.png","sizes":"512x512","type":"image/png","purpose":"any maskable"}]}

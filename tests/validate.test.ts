@@ -1,0 +1,6 @@
+import test from 'node:test'; import assert from 'node:assert/strict'; import { cleanBlocks, cleanBook } from '../src/core/validate.ts';
+const bl = [{ t: 'h', s: '제1장' }, { t: 'p', s: '본문' }] as any, ok = { id: 'a'.repeat(24), title: '책', author: '', cover: 'data:image/png;base64,AAAA', kind: 'pdf', pages: 1, chars: 5, added: 1, opened: 2, outline: [{ b: 0, title: 'x', lv: 1 }], plan: { method: 'auto', used: 'headings', target: 5000, depth: 0, episodes: [{ title: '1', start: 0, end: 2, chars: 5 }] }, pos: { b: 1, f: 0.5 }, read: [[0, 2]], warnings: [], file: false };
+test('정상 백업은 그대로 복원된다', () => { assert.deepEqual(cleanBook(ok, cleanBlocks(bl)!), ok); });
+test('조작한 표지는 버린다', () => { for (const c of ['data:image/png;base64,AA");background:url("https://evil.test/x', 'https://evil.test/x', 'data:image/svg+xml;base64,AAAA']) assert.equal(cleanBook({ ...ok, cover: c }, bl)!.cover, undefined); });
+test('빠진 항목은 기본값으로 채운다', () => { const { read, outline, warnings, title, ...r } = ok, b = cleanBook(r, bl)!; assert.deepEqual([b.read, b.outline, b.warnings, b.title], [[], [], [], '제목 없음']); });
+test('본문이나 회차 범위가 깨진 책은 거부한다', () => { assert.equal(cleanBlocks([{ t: 'x', s: 1 }]), null); for (const e of [[], [{ start: 0, end: 9 }], [{ start: 1, end: 2 }], [{ start: 0, end: 1 }]]) assert.equal(cleanBook({ ...ok, plan: { ...ok.plan, episodes: e } }, bl), null); });
