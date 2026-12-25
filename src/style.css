@@ -58,5 +58,8 @@ body.reading{background:var(--rb);color:var(--rc)}html:has(body.reading){backgro
 body.reading:not(.ui) .rt{transform:translateY(-101%)}body.reading:not(.ui) .rb{transform:translateY(101%)}body.reading:not(.ui) :is(.rt,.rb){visibility:hidden;transition:transform .2s,visibility 0s .2s}
 .fin{display:grid;gap:12px;padding:48px 20px 0;text-align:center}.fin .btn:not(.pri){background:#8884}.nx{min-height:68px;text-align:left}.nx small{opacity:.85;font-weight:500}
 .orig{position:fixed;z-index:35;inset:0;background:#0c0c0e;display:flex;flex-direction:column;color:var(--tx)}.orig header{display:flex;align-items:center;padding:calc(var(--st) + 4px) 8px 4px}.ob{flex:1;overflow:auto;padding-bottom:var(--sb)}.ob canvas{display:block;margin:auto}
+/* 주석 번호: 글자는 작게, 누르는 자리는 넓게 */
+.fn{position:relative;font-family:'Pretendard Variable',sans-serif;font-size:.68em;line-height:1;vertical-align:.45em;font-weight:600;margin:0 1px;text-indent:0;opacity:.65}button.fn{color:var(--rn);opacity:1;display:inline;padding:0 1px}button.fn::after{content:'';position:absolute;inset:-14px -9px}
+.fnb{display:grid;gap:10px;font-family:var(--rf);font-size:16px;line-height:1.75;padding-bottom:12px;user-select:text}
 @media(min-width:760px){.ob canvas{max-width:none}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}

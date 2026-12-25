@@ -15,7 +15,7 @@ export async function importAll(file: File): Promise<number> {
     let json: unknown; try { json = JSON.parse(strFromU8(t)); } catch { continue; }
     const blocks = cleanBlocks(json), b = blocks && cleanBook(raw, blocks); if (!b) continue; // 형식이 깨진 책은 건너뛴다
     const f = z[`files/${b.id}`] ?? (await getFile(b.id).then(x => x && new Uint8Array(x)));
-    await addBook({ ...b, file: !!f }, blocks, f ? f.slice().buffer as ArrayBuffer : undefined); n++;
+    await addBook({ ...b, file: !!f && b.kind === 'pdf' }, blocks, f ? f.slice().buffer as ArrayBuffer : undefined); n++;
   }
   if (lib.books.length && !n) throw new Error('백업에서 불러올 수 있는 책을 찾지 못했습니다.');
   return n;

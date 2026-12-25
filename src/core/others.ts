@@ -1,18 +1,23 @@
 import { unzipSync, strFromU8 } from 'fflate';
-import type { Block, Doc, Mark } from './types.ts';
+import type { Block, Doc, Mark, Ref } from './types.ts';
+import { LABEL, linkNotes } from './notes.ts';
 import { headingLevel, isBreak } from './headings.ts';
 
 const BLOCK = new Set('P,DIV,LI,BLOCKQUOTE,H1,H2,H3,H4,H5,H6,TR,PRE,DT,DD,FIGCAPTION,SECTION,ARTICLE,BODY,UL,OL,TABLE,HR,TBODY,THEAD,ASIDE,HEADER,FOOTER,NAV,FIGURE'.split(','));
 /** HTML에서 글자만 꺼낸다. 스크립트·스타일·링크 동작은 가져오지 않는다. */
 export function walkHtml(root: Element, blocks: Block[], ids?: Map<string, number>, prefix = '') {
-  let buf = '', kind: Element | null = null;
+  let buf = '', kind: Element | null = null; const marks: Ref[] = [];
+  // 주석 번호는 글 사이에 표식으로 넣어 두고, 공백 정리가 끝난 뒤 위치로 바꾼다
+  const M = /\u{f0000}(\d+)\u{f0001}/u;
+  const push = (b: Block) => { let m; while ((m = b.s.match(M))) { const a = b.s.slice(0, m.index!).trimEnd().length; b.s = b.s.slice(0, a) + (a < m.index! ? ' ' : '') + b.s.slice(m.index! + m[0].length); const { k, ...q } = marks[+m[1]]; (b.r ||= []).push(k ? { ...q, a, k } : { ...q, a }); } b.s = b.s.trimEnd(); if (b.s) blocks.push(b); };
+  const role = (e: Element) => `${e.getAttribute('epub:type') || ''} ${e.getAttribute('role') || ''}`;
   const flush = () => {
     for (const part of buf.split('\n')) {
       const s = part.replace(/\s+/g, ' ').trim(); if (!s) continue;
       const tag = kind?.closest('h1,h2,h3,h4,h5,h6')?.tagName.toUpperCase();
       if (isBreak(s)) blocks.push({ t: 'break', s });
-      else if (tag) blocks.push({ t: 'h', s, lv: headingLevel(s) || +tag[1] });
-      else { const lv = s.length <= 40 ? headingLevel(s) : 0; blocks.push(lv && kind && /^(P|DIV)$/i.test(kind.tagName) ? { t: 'h', s, lv } : { t: 'p', s }); }
+      else if (tag) push({ t: 'h', s, lv: headingLevel(s) || +tag[1] });
+      else { const lv = s.length <= 40 ? headingLevel(s) : 0; push(lv && kind && /^(P|DIV)$/i.test(kind.tagName) ? { t: 'h', s, lv } : { t: 'p', s }); }
     }
     buf = '';
   };
@@ -22,10 +27,19 @@ export function walkHtml(root: Element, blocks: Block[], ids?: Map<string, numbe
     if (/^(SCRIPT|STYLE|HEAD|SVG|RT|RP|TEMPLATE)$/.test(tag)) return;
     const isB = BLOCK.has(tag); if (isB) { flush(); kind = e; }
     const id = e.getAttribute('id'); if (id && ids) ids.set(`${prefix}#${id}`, blocks.length);
+    if (tag === 'A' || tag === 'SUP') {
+      const a = tag === 'A' ? e : e.querySelector('a[href*="#"]'), href = a?.getAttribute('href') || '', l = (e.textContent || '').trim(), up = tag === 'SUP' || !!e.closest('sup') || !!e.querySelector('sup');
+      const noteref = /noteref/.test(role(e) + (a ? role(a) : '')), linked = /#/.test(href) && !/^[a-z]+:/i.test(href);
+      // 문단 맨 앞의 번호는 주석 목록의 되돌아가기 링크이므로 글자로 둔다
+      if (LABEL.test(l) && buf.replace(/\s/g, '') && (noteref || up || linked && /[\])]$/.test(l)) && !(up && !linked && /(\d|(^|[^A-Za-z])(m|cm|mm|km))$/.test(buf))) {
+        const [f, h] = href.split('#'); marks.push({ a: 0, l, k: linked ? `${f ? join(prefix, f) : prefix}#${decodeURIComponent(h || '')}` : undefined }); buf += `\u{f0000}${marks.length - 1}\u{f0001}`; if (id && ids) ids.set(`${prefix}#${id}`, blocks.length); return;
+      }
+    }
     if (tag === 'BR') { buf += '\n'; return; } if (tag === 'HR') { blocks.push({ t: 'break', s: '* * *' }); return; }
     if (tag === 'TD' || tag === 'TH') buf += ' ';
-    e.childNodes.forEach(go);
+    const from = blocks.length; e.childNodes.forEach(go);
     if (isB) { flush(); kind = e.parentElement; }
+    if (/(foot|end|rear)notes?\b/.test(role(e)) || /^(foot|end)note-\d+$/.test(id || '')) for (let i = from; i < blocks.length; i++) if (blocks[i].t === 'p') blocks[i].t = 'note';
   };
   go(root); flush();
 }
@@ -44,6 +58,7 @@ export function importEpub(buf: Uint8Array, fallback: string): Doc {
     starts.set(it.path, blocks.length); const d = new DOMParser().parseFromString(txt(it.path).replace(/<(title|script|style)([^>]*)\/>/gi, ''), 'text/html');
     walkHtml(d.body, blocks, ids, it.path);
   }
+  linkNotes(blocks, r => (r.k ? ids.get(r.k) ?? null : null));
   const outline: Mark[] = [], put = (base: string, href: string | null, title: string, lv: number) => {
     if (!href || !title.trim()) return; const [f, h] = href.split('#'), p = join(base, f), b = (h && ids.get(`${p}#${decodeURIComponent(h)}`)) ?? starts.get(p);
     if (b !== undefined && b !== '' && +b < blocks.length) outline.push({ b: +b, title: title.replace(/\s+/g, ' ').trim(), lv });
@@ -65,7 +80,7 @@ export function importEpub(buf: Uint8Array, fallback: string): Doc {
 }
 export async function importDocx(buf: ArrayBuffer, fallback: string): Promise<Doc> {
   const mammoth: any = await import('mammoth/mammoth.browser.js'); const { value } = await (mammoth.default || mammoth).convertToHtml({ arrayBuffer: buf }, { convertImage: (mammoth.default || mammoth).images.imgElement(async () => ({ src: '' })) });
-  const blocks: Block[] = []; walkHtml(new DOMParser().parseFromString(value, 'text/html').body, blocks);
+  const blocks: Block[] = [], ids = new Map<string, number>(); walkHtml(new DOMParser().parseFromString(value, 'text/html').body, blocks, ids); linkNotes(blocks, r => (r.k ? ids.get(r.k) ?? null : null));
   if (!blocks.length) throw new Error('본문 글자를 찾지 못했습니다.');
   return { title: fallback, author: '', blocks, outline: [], pages: 0, warnings: [] };
 }
