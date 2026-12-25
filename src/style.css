@@ -61,5 +61,11 @@ body.reading:not(.ui) .rt{transform:translateY(-101%)}body.reading:not(.ui) .rb{
 /* 주석 번호: 글자는 작게, 누르는 자리는 넓게 */
 .fn{position:relative;font-family:'Pretendard Variable',sans-serif;font-size:.68em;line-height:1;vertical-align:.45em;font-weight:600;margin:0 1px;text-indent:0;opacity:.65}button.fn{color:var(--rn);opacity:1;display:inline;padding:0 1px}button.fn::after{content:'';position:absolute;inset:-14px -9px}
 .fnb{display:grid;gap:10px;font-family:var(--rf);font-size:16px;line-height:1.75;padding-bottom:12px;user-select:text}
+/* 삽화와 표 */
+.txtb .img{display:block;margin:1.4em auto;padding:0;border-radius:4px;overflow:hidden;background:#8881;max-width:100%}.txtb .img.ok{background:none}.txtb .img>*{display:block;width:100%;height:100%;object-fit:contain}
+.lostimg{font-size:.8em;opacity:.55;text-align:center;border:1px dashed;border-radius:6px;padding:14px;text-indent:0!important}
+/* 흰 바탕의 표는 어두운 배경에서 반전해 눈부심을 줄인다. 누르면 원래 색으로 본다 */
+html.night .txtb .img.tbl>*{filter:invert(.9) hue-rotate(180deg)}
+.ob.mid{display:grid;align-items:center}.ob img{display:block;background:#fff}
 @media(min-width:760px){.ob canvas{max-width:none}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}

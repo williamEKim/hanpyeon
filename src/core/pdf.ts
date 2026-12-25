@@ -1,6 +1,7 @@
 import type { Block, Doc, Mark, Ref } from './types.ts';
 import { bare, LABEL, linkNotes } from './notes.ts';
 import { learn } from './wrap.ts';
+import { dropRepeated, findFigures, type Box, type Fig } from './figures.ts';
 import { headingLevel, isBreak, isTocTitle, norm, TOC_LINE } from './headings.ts';
 
 interface Run { s: string; x: number; y: number; w: number; z: number; sp: boolean; k?: string; gap?: number }
@@ -139,8 +140,16 @@ const PARTICLE = /^(은|는|이|가|을|를|에|의|로|도|와|과|만|고|며|
 
 export interface Assembled { blocks: Block[]; lineBlock: Map<Line, number>; offset: number | null }
 
-export function assemble(raw: Line[][], heights: number[]): Assembled {
+export function assemble(raw: Line[][], heights: number[], figs: Fig[][] = [], widths: number[] = []): Assembled {
   const { pages, offset } = stripFurniture(raw, heights);
+  // 그림마다 '이 줄 앞'이라는 자리를 정한다. 같은 단에서 그림 아래에 처음 나오는 줄이다
+  const before = new Map<Line, { f: Fig; pg: number }[]>(); let wait: { f: Fig; pg: number }[] = [];
+  pages.forEach((p, i) => {
+    const fs = [...figs[i] || []].sort((a, b) => a.y0 - b.y0), put = (l: Line, x: { f: Fig; pg: number }) => (before.get(l) || before.set(l, []).get(l)!).push(x);
+    if (p.length && wait.length) { wait.forEach(x => put(p[0], x)); wait = []; }
+    for (const f of fs) { const over = (l: Line) => l.col === 0 || Math.min(l.r, f.x1) - Math.max(l.x, f.x0) > 0, at = p.find(l => l.y - l.z * 0.5 > f.y1 - 3 && over(l)) ; at ? put(at, { f, pg: i }) : wait.push({ f, pg: i }); }
+  });
+  const pic = ({ f, pg }: { f: Fig; pg: number }): { b: Block; ls: Line[] } => { const w = widths[pg], h = heights[pg], r = (v: number) => Math.round(v * 1e4) / 1e4; return { b: { t: 'img', s: '', pg, k: f.k, box: [r(f.x0 / w), r(f.y0 / h), r(f.x1 / w), r(f.y1 / h)], ar: Math.round((f.x1 - f.x0) / (f.y1 - f.y0) * 100) / 100 }, ls: [] }; };
   const lines = pages.flat();
   const sizes = new Map<number, number>();
   for (const l of lines) sizes.set(l.z, (sizes.get(l.z) || 0) + l.s.length);
@@ -232,7 +241,7 @@ export function assemble(raw: Line[][], heights: number[]): Assembled {
   const blocks: Block[] = [], lineBlock = new Map<Line, number>();
   let cur: { b: Block; ls: Line[] } | null = null, hold: { b: Block; ls: Line[] }[] = [], prev: Line | null = null, note: { b: Block; ls: Line[] } | null = null;
   const emit = (x: { b: Block; ls: Line[] }) => {
-    if (!x.b.s.trim()) return;
+    if (!x.b.s.trim() && x.b.t !== 'img') return;
     if (x.b.r) { // 번호가 두 줄로 갈라진 경우("1" / "24)") 다시 합친다
       const o: Ref[] = []; for (const r of x.b.r) { const p = o.at(-1); if (p && p.a === r.a && /^[\[(]?\d+$/.test(p.l) && /^\d*[\])]?$/.test(r.l) && LABEL.test(p.l + r.l)) { p.l += r.l; p.k ||= r.k; } else o.push(r); } x.b.r = o;
     } blocks.push(x.b); x.ls.forEach(l => lineBlock.set(l, blocks.length - 1)); };
@@ -249,7 +258,8 @@ export function assemble(raw: Line[][], heights: number[]): Assembled {
   const tokenW = (s: string) => { let w = 0; for (const ch of s.split(' ')[0]) w += CJK.test(ch) ? 0.95 : 0.5; return w; };
   let headLv = 0;
   for (let i = 0; i < lines.length; i++) {
-    const l = lines[i];
+    const l = lines[i], pics = before.get(l); let gapped = false;
+    if (pics) { gapped = !!cur && cur.b.t === 'p' && !!prev && !END.test(prev.s); for (const x of pics) cur ? hold.push(pic(x)) : emit(pic(x)); }
     if (notes.has(l)) {
       const p: Line | undefined = note?.ls.at(-1);
       if (note && p && p.pg === l.pg && p.col === l.col && l.y - p.y < lead * 1.3 && !l.lead && !/^([\[(]?\d{1,3}[)\].\s]|[*†‡])/.test(l.s) && !(+(l.s.match(/^\d{1,3}/)?.[0] || 0) === noteNo + 1 && noteNo)) add(note, p, l);
@@ -270,7 +280,7 @@ export function assemble(raw: Line[][], heights: number[]): Assembled {
     if (!brk && prev) {
       const m = met(l), pm = met(prev), same = prev.pg === l.pg && prev.col === l.col, ind = l.x - m.left, pind = prev.x - pm.left;
       if (Math.abs(l.z - prev.z) > body * 0.12) brk = true;
-      else if (same && l.y - prev.y > lead * 1.45) brk = true;
+      else if (same && !gapped && l.y - prev.y > lead * 1.45) brk = true;
       else if (ind > body * 0.6 && ind < body * 4 && Math.abs(ind - pind) > body * 0.5) brk = true;
       else if (ind > body * 0.6 && cur!.ls.length === 1 && END.test(prev.s)) brk = true;
       else if (pm.right - prev.r > (tokenW(l.s) + 0.6) * body && (END.test(prev.s) || TALK.test(l.s) || pm.right - prev.r > 6 * body)) brk = true;
@@ -279,7 +289,7 @@ export function assemble(raw: Line[][], heights: number[]): Assembled {
     if (brk) { close(); cur = start('p', l); if (no) lastNo = no; } else add(cur!, prev!, l);
     prev = l;
   }
-  close();
+  close(); wait.forEach(x => emit(pic(x)));
 
   // 크기만으로 잡힌 제목은 크기 순으로 단계 부여
   const zs = [...new Set(blocks.filter(b => b.t === 'h').map(b => b.z!))].sort((a, b) => b - a);
@@ -289,35 +299,41 @@ export function assemble(raw: Line[][], heights: number[]): Assembled {
 }
 
 /** pdfjs 문서 → Doc */
-export async function importPdf(pdf: any, fallback: string, onProgress?: (n: number, of: number) => void): Promise<Doc> {
-  const raw: Line[][] = [], hs: number[] = [], warnings: string[] = []; let empty = 0, bad = 0, chars = 0, vert = 0; const dests = new Map<string, any>();
+export async function importPdf(pdf: any, fallback: string, onProgress?: (n: number, of: number) => void, OPS?: Record<string, number>): Promise<Doc> {
+  let figs: Fig[][] = []; const raws: Run[][] = [];
+  const raw: Line[][] = [], hs: number[] = [], ws: number[] = [], warnings: string[] = []; let empty = 0, bad = 0, chars = 0, vert = 0; const dests = new Map<string, any>();
   for (let n = 1; n <= pdf.numPages; n++) {
     const page = await pdf.getPage(n), vp = page.getViewport({ scale: 1 }), v = vp.transform, tc = await page.getTextContent();
     const links: { x0: number; y0: number; x1: number; y1: number; k: string }[] = [];
     for (const an of await page.getAnnotations().catch(() => [])) if (an.subtype === 'Link' && an.dest) { const [a, b, c, d] = an.rect, P = [[a, b], [c, d]].map(([x, y]) => [v[0] * x + v[2] * y + v[4], v[1] * x + v[3] * y + v[5]]), k = typeof an.dest === 'string' ? an.dest : JSON.stringify(an.dest); dests.set(k, an.dest); links.push({ x0: Math.min(P[0][0], P[1][0]), x1: Math.max(P[0][0], P[1][0]), y0: Math.min(P[0][1], P[1][1]), y1: Math.max(P[0][1], P[1][1]), k }); }
-    const runs: Run[] = [];
+    const runs: Run[] = [], turned: Box[] = [];
     for (const it of tc.items) {
       if (it.str === undefined) continue;
       if (!it.str.trim()) { if (it.str && runs.length) { const q = runs.at(-1)!; q.sp = true; q.gap = it.width / q.z; } continue; }
       const m = it.transform, a = v[0] * m[0] + v[2] * m[1], b = v[1] * m[0] + v[3] * m[1], c = v[0] * m[2] + v[2] * m[3], d = v[1] * m[2] + v[3] * m[3];
       if (tc.styles?.[it.fontName]?.vertical) vert++;
-      if (Math.abs(b) > Math.abs(a) * 0.2) continue; // 회전된 글자(워터마크 등)
-      const x = v[0] * m[4] + v[2] * m[5] + v[4], y = v[1] * m[4] + v[3] * m[5] + v[5], z = Math.hypot(c, d);
+      const turn = Math.abs(b) > Math.abs(a) * 0.2, x = v[0] * m[4] + v[2] * m[5] + v[4], y = v[1] * m[4] + v[3] * m[5] + v[5], z = Math.hypot(c, d);
+      if (turn) { if (Math.abs(a) < Math.abs(b) * 0.05) turned.push(b < 0 ? { x0: x - z, x1: x, y0: y - it.width, y1: y } : { x0: x, x1: x + z, y0: y, y1: y + it.width }); continue; } // 회전된 글자(워터마크, 축 이름)
       if (x < -5 || y < -5 || x > vp.width + 5 || y > vp.height + 5 || z < 1) continue;
       const lead = it.str.match(/^\s+/); if (lead && runs.length) runs.at(-1)!.sp = true;
       const s = it.str.normalize('NFC').replace(/[\u2e80-\u2fdf]/g, (c: string) => c.normalize('NFKC')).replace(/\u02bb/g, '‘'); chars += s.length; bad += (s.match(/[\ue000-\uf8ff\ufffd]/g) || []).length;
       const cx = x + it.width / 2, cy = y - z * 0.3, k = links.find(l => cx >= l.x0 - 1 && cx <= l.x1 + 1 && cy >= l.y0 - 2 && cy <= l.y1 + 2)?.k;
       runs.push({ s, x, y, w: it.width, z, sp: false, k });
     }
-    const ls = pageLines(runs, vp.width, n - 1); if (ls.reduce((k, l) => k + l.s.length, 0) < 15) empty++;
-    raw.push(ls); hs.push(vp.height); page.cleanup(); onProgress?.(n, pdf.numPages);
+    let fg: Fig[] = []; if (OPS && n > 1) try { fg = findFigures(await page.getOperatorList(), OPS, v, vp.width, vp.height, runs, turned); } catch { /* 그림 없이 진행 */ }
+    figs.push(fg); raws.push(runs); hs.push(vp.height); ws.push(vp.width); page.cleanup(); onProgress?.(n, pdf.numPages);
     if (n % 20 === 0) await new Promise(r => setTimeout(r));
   }
   if (chars < pdf.numPages * 12) throw new Error('SCANNED');
-  if (empty > pdf.numPages * 0.2) warnings.push(`글자가 없는 쪽이 ${empty}쪽 있습니다. 그림이나 스캔 이미지라면 '원본 쪽 보기'로 확인하세요.`);
-  if (bad > chars * 0.03) warnings.push('글꼴 정보가 깨진 PDF입니다. 일부 글자가 이상하게 보일 수 있습니다.');
-  if (vert > 50) warnings.push('세로쓰기 PDF입니다. 문장 순서가 맞지 않을 수 있습니다.');
-  const { blocks, lineBlock } = assemble(raw, hs);
+  figs = dropRepeated(figs);
+  raws.forEach((runs, i) => { // 그림과 표 안의 글자는 그림으로 보이므로 본문에서 뺀다
+    const inFig = (r: Run) => figs[i].some(f => r.x + r.w / 2 > f.x0 && r.x + r.w / 2 < f.x1 && r.y - r.z * 0.3 > f.y0 && r.y - r.z * 0.3 < f.y1), ls = pageLines(figs[i].length ? runs.filter(r => !inFig(r)) : runs, ws[i], i);
+    if (!figs[i].length && ls.reduce((k, l) => k + l.s.length, 0) < 15) empty++; raw.push(ls);
+  });
+  if (empty > pdf.numPages * 0.2) warnings.push(`empty:${empty}`);
+  if (bad > chars * 0.03) warnings.push('font');
+  if (vert > 50) warnings.push('vertical');
+  const { blocks, lineBlock } = assemble(raw, hs, figs, ws);
 
   // 주석 번호의 링크가 가리키는 블록
   const where = new Map<string, { pi: number; y: number | null } | null>();

@@ -1,4 +1,5 @@
 // 자동 백업: (1) 앱 안 복사본은 모든 기기에서 자동, (2) 폴더 저장은 지원하는 브라우저에서 자동, (3) 나머지는 정기 알림 후 한 번 눌러 저장
+import { T } from './i18n/index.ts';
 import { exportAll, save } from './backup.ts';
 import { books, kvGet, kvSet, snapDel, snapPut, snaps, type Book } from './db.ts';
 
@@ -44,9 +45,9 @@ async function work(force: boolean) {
     let p: Partial<AutoState> = { snapAt: +now, snapSig: sig, snapCore: c, err: '' };
     if (wantOut) { await writeFolder(d, `hanpyeon-${key}.zip`, blob); p = { ...p, outAt: +now, outSig: sig, outCore: c }; }
     await patch(p);
-  } catch (e: any) { await patch({ err: e?.name === 'QuotaExceededError' ? '저장 공간이 부족해 자동 백업을 하지 못했습니다.' : `자동 백업을 하지 못했습니다. ${e?.message || ''}` }).catch(() => {}); }
+  } catch (e: any) { await patch({ err: e?.name === 'QuotaExceededError' ? 'quota' : `fail:${e?.message || ''}` }).catch(() => {}); }
 }
-export async function pickFolder() { const d = await (window as any).showDirectoryPicker({ id: 'hanpyeon', mode: 'readwrite', startIn: 'documents' }); if (!await folderOk(d, true)) throw new Error('폴더 쓰기 권한이 필요합니다.'); await kvSet('dir', d); await run(true); return d; }
+export async function pickFolder() { const d = await (window as any).showDirectoryPicker({ id: 'hanpyeon', mode: 'readwrite', startIn: 'documents' }); if (!await folderOk(d, true)) throw new Error(T.folderPerm); await kvSet('dir', d); await run(true); return d; }
 export const dropFolder = () => kvSet('dir', undefined);
 /** 백업 파일을 앱 밖에 저장했다고 기록한다 */
 export async function markOut() { const l = await books(); await patch({ outAt: Date.now(), outSig: full(l), outCore: core(l), snooze: 0 }); }

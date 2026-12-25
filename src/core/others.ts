@@ -4,12 +4,26 @@ import { LABEL, linkNotes } from './notes.ts';
 import { headingLevel, isBreak } from './headings.ts';
 
 const BLOCK = new Set('P,DIV,LI,BLOCKQUOTE,H1,H2,H3,H4,H5,H6,TR,PRE,DT,DD,FIGCAPTION,SECTION,ARTICLE,BODY,UL,OL,TABLE,HR,TBODY,THEAD,ASIDE,HEADER,FOOTER,NAV,FIGURE'.split(','));
+/** 그림 파일 머리에서 가로/세로 비를 읽는다. 자리를 미리 잡아 두면 읽던 위치가 흔들리지 않는다 */
+export function ratio(u: Uint8Array): number | undefined {
+  const d = new DataView(u.buffer, u.byteOffset, u.byteLength); let w = 0, h = 0;
+  try {
+    if (u[0] === 0x89 && u[1] === 0x50) { w = d.getUint32(16); h = d.getUint32(20); } else if (u[0] === 0x47 && u[1] === 0x49) { w = d.getUint16(6, true); h = d.getUint16(8, true); }
+    else if (u[0] === 0xff && u[1] === 0xd8) for (let i = 2; i < u.length - 9;) { if (u[i] !== 0xff) { i++; continue; } const m = u[i + 1]; if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) { h = d.getUint16(i + 5); w = d.getUint16(i + 7); break; } i += m === 0xff || m >= 0xd0 && m <= 0xd9 ? (m === 0xff ? 1 : 2) : 2 + d.getUint16(i + 2); }
+  } catch { /* 알 수 없는 형식 */ }
+  return w && h ? Math.round(w / h * 100) / 100 : undefined;
+}
+export const MIME: Record<string, string> = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml' };
+const usable = (z: Record<string, Uint8Array>, p: string) => { const u = z[p]; if (!u || !MIME[p.split('.').pop()!.toLowerCase()] || u.length < 300) return null; const ar = ratio(u); return ar ? { src: p, ar } : { src: p }; };
+/** 저장해 둔 EPUB·DOCX에서 그림 하나를 꺼낸다 */
+export function readPicture(buf: ArrayBuffer, path: string): Blob | null { const z = unzipSync(new Uint8Array(buf), { filter: f => f.name === path }), type = MIME[path.split('.').pop()!.toLowerCase()]; return z[path] && type ? new Blob([z[path] as any], { type }) : null; }
 /** HTML에서 글자만 꺼낸다. 스크립트·스타일·링크 동작은 가져오지 않는다. */
-export function walkHtml(root: Element, blocks: Block[], ids?: Map<string, number>, prefix = '') {
+export function walkHtml(root: Element, blocks: Block[], ids?: Map<string, number>, prefix = '', picture?: (src: string) => { src: string; ar?: number } | null) {
   let buf = '', kind: Element | null = null; const marks: Ref[] = [];
   // 주석 번호는 글 사이에 표식으로 넣어 두고, 공백 정리가 끝난 뒤 위치로 바꾼다
   const M = /\u{f0000}(\d+)\u{f0001}/u;
   const push = (b: Block) => { let m; while ((m = b.s.match(M))) { const a = b.s.slice(0, m.index!).trimEnd().length; b.s = b.s.slice(0, a) + (a < m.index! ? ' ' : '') + b.s.slice(m.index! + m[0].length); const { k, ...q } = marks[+m[1]]; (b.r ||= []).push(k ? { ...q, a, k } : { ...q, a }); } b.s = b.s.trimEnd(); if (b.s) blocks.push(b); };
+  let pics: Block[] = []; const settle = () => { if (pics.length) { blocks.push(...pics); pics = []; } };
   const role = (e: Element) => `${e.getAttribute('epub:type') || ''} ${e.getAttribute('role') || ''}`;
   const flush = () => {
     for (const part of buf.split('\n')) {
@@ -19,12 +33,17 @@ export function walkHtml(root: Element, blocks: Block[], ids?: Map<string, numbe
       else if (tag) push({ t: 'h', s, lv: headingLevel(s) || +tag[1] });
       else { const lv = s.length <= 40 ? headingLevel(s) : 0; push(lv && kind && /^(P|DIV)$/i.test(kind.tagName) ? { t: 'h', s, lv } : { t: 'p', s }); }
     }
-    buf = '';
+    buf = ''; settle();
   };
   const go = (n: Node) => {
     if (n.nodeType === 3) { buf += n.textContent!.replace(/\s+/g, ' '); return; }
     if (n.nodeType !== 1) return; const e = n as Element, tag = e.tagName.toUpperCase();
-    if (/^(SCRIPT|STYLE|HEAD|SVG|RT|RP|TEMPLATE)$/.test(tag)) return;
+    if (tag === 'IMG' || tag === 'IMAGE') { // 글 중간의 그림은 그 문단이 끝난 뒤에 놓는다. 아이콘 크기는 건너뛴다
+      const src = e.getAttribute('src') || e.getAttribute('href') || e.getAttribute('xlink:href') || '', w = parseFloat(e.getAttribute('width') || ''), h = parseFloat(e.getAttribute('height') || '');
+      if (src && !/^[a-z]+:/i.test(src) && !(w < 32 || h < 32) && picture) { const p = picture(src); if (p) { pics.push({ t: 'img', s: '', k: 'fig', ...p }); if (!buf.trim()) settle(); } } return;
+    }
+    if (tag === 'SVG') { e.querySelectorAll('image').forEach(go); return; }
+    if (/^(SCRIPT|STYLE|HEAD|RT|RP|TEMPLATE)$/.test(tag)) return;
     const isB = BLOCK.has(tag); if (isB) { flush(); kind = e; }
     const id = e.getAttribute('id'); if (id && ids) ids.set(`${prefix}#${id}`, blocks.length);
     if (tag === 'A' || tag === 'SUP') {
@@ -50,13 +69,14 @@ export function importEpub(buf: Uint8Array, fallback: string): Doc {
   const z = unzipSync(buf), txt = (p: string) => z[p] ? strFromU8(z[p]) : '';
   if (z['META-INF/rights.xml'] || (z['META-INF/encryption.xml'] && /EncryptedData[\s\S]*?(xhtml|html)/i.test(txt('META-INF/encryption.xml')))) throw new Error('DRM');
   const xml = (s: string) => new DOMParser().parseFromString(s, 'application/xml'), all = (d: Document | Element, n: string) => [...d.getElementsByTagNameNS('*', n)];
-  const opfPath = all(xml(txt('META-INF/container.xml')), 'rootfile')[0]?.getAttribute('full-path'); if (!opfPath) throw new Error('EPUB 구조를 읽을 수 없습니다.');
+  const opfPath = all(xml(txt('META-INF/container.xml')), 'rootfile')[0]?.getAttribute('full-path'); if (!opfPath) throw new Error('EPUB');
   const opf = xml(txt(opfPath)), items = new Map(all(opf, 'item').map(i => [i.getAttribute('id')!, { path: join(opfPath, i.getAttribute('href') || ''), type: i.getAttribute('media-type') || '', prop: i.getAttribute('properties') || '' }]));
+  const cid = all(opf, 'meta').find(m => m.getAttribute('name') === 'cover')?.getAttribute('content'), cv = [...items.values()].find(i => i.prop.includes('cover-image')) || (cid ? items.get(cid) : undefined), coverPath = cv?.path;
   const blocks: Block[] = [], ids = new Map<string, number>(), starts = new Map<string, number>();
   for (const r of all(opf, 'itemref')) {
     const it = items.get(r.getAttribute('idref') || ''); if (!it || !z[it.path] || it.prop.includes('nav')) continue;
     starts.set(it.path, blocks.length); const d = new DOMParser().parseFromString(txt(it.path).replace(/<(title|script|style)([^>]*)\/>/gi, ''), 'text/html');
-    walkHtml(d.body, blocks, ids, it.path);
+    walkHtml(d.body, blocks, ids, it.path, s => { const p = join(it.path, s.split('#')[0]); return p === coverPath ? null : usable(z, p); });
   }
   linkNotes(blocks, r => (r.k ? ids.get(r.k) ?? null : null));
   const outline: Mark[] = [], put = (base: string, href: string | null, title: string, lv: number) => {
@@ -73,19 +93,21 @@ export function importEpub(buf: Uint8Array, fallback: string): Doc {
     put(ncx.path, all(n, 'content')[0]?.getAttribute('src'), all(n, 'text')[0]?.textContent || '', lv);
   }
   outline.sort((a, b) => a.b - b.b);
-  const cid = all(opf, 'meta').find(m => m.getAttribute('name') === 'cover')?.getAttribute('content'), cv = [...items.values()].find(i => i.prop.includes('cover-image')) || (cid ? items.get(cid) : undefined);
   const cover = cv && z[cv.path] && /^image\/(jpeg|png|webp|gif)$/.test(cv.type) ? `data:${cv.type};base64,${b64(z[cv.path])}` : undefined;
-  if (!blocks.length) throw new Error('본문 글자를 찾지 못했습니다.');
+  if (!blocks.length) throw new Error('EMPTY');
   return { title: all(opf, 'title')[0]?.textContent?.trim() || fallback, author: all(opf, 'creator').map(c => c.textContent).join(', '), blocks, outline, pages: 0, warnings: [], cover };
 }
 export async function importDocx(buf: ArrayBuffer, fallback: string): Promise<Doc> {
-  const mammoth: any = await import('mammoth/mammoth.browser.js'); const { value } = await (mammoth.default || mammoth).convertToHtml({ arrayBuffer: buf }, { convertImage: (mammoth.default || mammoth).images.imgElement(async () => ({ src: '' })) });
-  const blocks: Block[] = [], ids = new Map<string, number>(); walkHtml(new DOMParser().parseFromString(value, 'text/html').body, blocks, ids); linkNotes(blocks, r => (r.k ? ids.get(r.k) ?? null : null));
-  if (!blocks.length) throw new Error('본문 글자를 찾지 못했습니다.');
+  // mammoth은 그림을 본문 순서대로 넘기므로, 문서 안의 그림 참조 순서와 짝짓는다
+  let n = 0; const z = unzipSync(new Uint8Array(buf), { filter: f => /^word\/(document\.xml|_rels\/document\.xml\.rels|media\/)/.test(f.name) }), xmlOf = (p: string) => z[p] ? strFromU8(z[p]) : '';
+  const rels = new Map([...xmlOf('word/_rels/document.xml.rels').matchAll(/<Relationship\b[^>]*>/g)].map(m => [m[0].match(/\bId="([^"]*)"/)?.[1] || '', m[0].match(/\bTarget="([^"]*)"/)?.[1] || ''])), order = [...xmlOf('word/document.xml').matchAll(/<a:blip\b[^>]*r:embed="([^"]+)"|<v:imagedata\b[^>]*r:id="([^"]+)"/g)].map(m => join('word/x', rels.get(m[1] || m[2]) || ''));
+  const mammoth: any = await import('mammoth/mammoth.browser.js'); const { value } = await (mammoth.default || mammoth).convertToHtml({ arrayBuffer: buf }, { convertImage: (mammoth.default || mammoth).images.imgElement(async () => ({ src: `pic${n++}` })) });
+  const blocks: Block[] = [], ids = new Map<string, number>(); walkHtml(new DOMParser().parseFromString(value, 'text/html').body, blocks, ids, '', s => n === order.length && order[+s.slice(3)] ? usable(z, order[+s.slice(3)]) : null); linkNotes(blocks, r => (r.k ? ids.get(r.k) ?? null : null));
+  if (!blocks.length) throw new Error('EMPTY');
   return { title: fallback, author: '', blocks, outline: [], pages: 0, warnings: [] };
 }
 export function importText(buf: ArrayBuffer, fallback: string): Doc {
   let s: string; try { s = new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch { s = new TextDecoder('euc-kr').decode(buf); }
   const blocks: Block[] = s.split(/\r?\n/).map(x => x.trim()).filter(Boolean).map(x => isBreak(x) ? { t: 'break', s: x } : headingLevel(x) ? { t: 'h', s: x, lv: headingLevel(x) } : { t: 'p', s: x });
-  if (!blocks.length) throw new Error('빈 파일입니다.'); return { title: fallback, author: '', blocks, outline: [], pages: 0, warnings: [] };
+  if (!blocks.length) throw new Error('EMPTY'); return { title: fallback, author: '', blocks, outline: [], pages: 0, warnings: [] };
 }

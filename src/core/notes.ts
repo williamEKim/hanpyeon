@@ -5,7 +5,7 @@ export const LABEL = /^[\[(〔［（]?\s*(\d{1,4}|[*＊†‡§]{1,4})\s*[\])〕
 /** "12)", "[12]", "12" → "12" */
 export const bare = (l: string) => l.replace(/[\s\[\]()〔〕［］（）.]/g, '').replace(/＊/g, '*');
 const ENTRY = /^[\[(〔［（]?\s*(\d{1,4}|[*＊†‡§]{1,4})\s*[\])〕］）.]\s*(?=\S)/, LOOSE = /^[\[(〔［（]?\s*(\d{1,4}|[*＊†‡§]{1,4})\s*[\])〕］）.]?\s*(?=\S)/;
-export const entryLabel = (b: Block, loose = b.t === 'note') => b.t === 'h' || b.t === 'toc' || b.t === 'break' ? '' : bare(b.s.match(loose ? LOOSE : ENTRY)?.[1] || '');
+export const entryLabel = (b: Block, loose = b.t === 'note') => b.t === 'h' || b.t === 'toc' || b.t === 'break' || b.t === 'img' ? '' : bare(b.s.match(loose ? LOOSE : ENTRY)?.[1] || '');
 /** 팝업에 보여줄 때 앞의 번호와 되돌아가기 기호를 뺀다 */
 export const noteBody = (s: string, first: boolean) => (first ? s.replace(LOOSE, '') : s).replace(/\s*[↑↩⤴]\ufe0e?\s*$/, '').trim();
 

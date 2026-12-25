@@ -1,5 +1,5 @@
 import type { Block, Mark, Plan } from './core/types.ts';
-export interface Book { id: string; title: string; author: string; cover?: string; kind: string; pages: number; chars: number; added: number; opened: number; outline: Mark[]; plan: Plan; pos: { b: number; f: number } | null; read: [number, number][]; warnings: string[]; file: boolean; ver?: number }
+export interface Book { id: string; title: string; author: string; cover?: string; kind: string; pages: number; chars: number; added: number; opened: number; outline: Mark[]; plan: Plan; pos: { b: number; f: number } | null; read: [number, number][]; warnings: string[]; file: boolean; ver?: number; lang?: 'ko' | 'en' }
 let dbp: Promise<IDBDatabase>;
 const open = () => dbp ||= new Promise((ok, no) => {
   const r = indexedDB.open('hanpyeon', 2);
