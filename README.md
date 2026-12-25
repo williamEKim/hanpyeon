@@ -8,7 +8,10 @@ PDF·EPUB·DOCX·TXT 책을 연재물처럼 회차로 나눠 읽는 오프라인
 - 책은 브라우저 저장소에만 저장되며 서버로 전송되지 않습니다.
 - 처음 한 번 열어 두면 오프라인에서도 책 추가와 읽기가 됩니다.
 
-## iPhone 설치
+## 설치
+Chrome, Edge(Windows, macOS, Linux, Android)에서는 서재의 **설치** 버튼을 한 번 누르면 됩니다. iPhone은 iOS가 설치 버튼을 허용하지 않아 아래 순서를 따라야 합니다.
+
+### iPhone
 Safari로 위 주소를 열고 **공유 → 홈 화면에 추가**를 누릅니다. 책은 홈 화면에 설치한 앱에서 넣어 주세요. Safari와 설치한 앱은 저장소가 다릅니다.
 
 ## 자동 백업
@@ -36,6 +39,7 @@ Safari로 위 주소를 열고 **공유 → 홈 화면에 추가**를 누릅니�
 | `src/core/others.ts` | EPUB, DOCX, TXT |
 | `src/core/validate.ts` | 백업 파일 검사 |
 | `src/auto.ts` | 자동 백업 |
+| `src/install.ts` | 앱 설치 |
 | `src/viewport.ts` | iOS 홈 화면 앱 화면 보정 |
 | `src/main.ts` | 화면 |
 | `scripts/` | 자산 복사, 고지문, 서비스 워커 생성 |

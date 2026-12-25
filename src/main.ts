@@ -7,6 +7,7 @@ import { exportAll, importAll, save } from './backup.ts';
 import * as auto from './auto.ts';
 import { snaps } from './db.ts';
 import { fitViewport } from './viewport.ts';
+import { installed, onInstallChange, promptInstall, splitStorage, STEPS, way } from './install.ts';
 declare const __VERSION__: string;
 
 /* ---------- 작은 도구 ---------- */
@@ -18,6 +19,7 @@ function h(tag: string, props: Record<string, any> = {}, ...kids: Kids[]): HTMLE
   e.append(...(kids.flat(Infinity as 1) as Kid[]).filter(k => k != null && k !== false).map(k => typeof k === 'number' ? String(k) : k as Node | string)); return e;
 }
 const P: Record<string, string> = {
+  share: 'M12 15V4M8.500 7.500L12 4l3.500 3.500M7 11H5v9h14v-9h-2', dots: 'M6 12h.01M12 12h.01M18 12h.01', add: 'M5 5h14v14H5zM12 9v6M9 12h6',
   back: 'M15 5l-7 7 7 7', next: 'M9 5l7 7-7 7', plus: 'M12 5v14M5 12h14', lib: 'M5 4h4v16H5zM10 4h4v16h-4zM15.5 5l3.8-1 3 15-3.8 1z', gear: 'M12 9a3 3 0 100 6 3 3 0 000-6zM19 12l2-1.5-2-3.5-2.4 1a7 7 0 00-1.7-1L14.5 4h-5l-.4 3a7 7 0 00-1.7 1L5 7 3 10.500 5 12l-2 1.500L5 17l2.400-1a7 7 0 001.700 1l.4 3h5l.4-3a7 7 0 001.700-1l2.400 1 2-3.500z',
   list: 'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01', page: 'M6 3h9l4 4v14H6zM15 3v4h4', more: 'M12 6h.01M12 12h.01M12 18h.01', cut: 'M4 12h3M10.500 12h3M17 12h3M8 5l4 4 4-4M8 19l4-4 4 4', check: 'M5 12l5 5 9-10', x: 'M6 6l12 12M18 6L6 18', sort: 'M7 5v14M4 16l3 3 3-3M17 19V5M14 8l3-3 3 3',
 };
@@ -67,6 +69,7 @@ async function route() {
     if (!el) { if (v) { history.replaceState(null, '', '#/'); lastHash = '#/'; } el = await viewLib(); }
   } catch (e: any) { el = h('main', { class: 'pg' }, h('p', { class: 'empty' }, '저장소를 열지 못했습니다. 사생활 보호 모드라면 일반 모드에서 열어 주세요. ' + (e?.message || ''))); }
   if (my !== tick) return; document.body.className = ''; app.replaceChildren(el); scrollTo(0, scrolls.get(lastHash) || 0); autoSoon();
+  if (el.classList.contains('lib')) firstTour();
 }
 const tabs = (on: string) => h('nav', { class: 'tabs' }, h('a', { href: '#/', class: on === 'lib' ? 'on' : '' }, icon('lib'), '서재'), h('a', { href: '#/settings', class: on === 'set' ? 'on' : '' }, icon('gear'), '설정'));
 
@@ -75,7 +78,7 @@ let filter = 0;
 async function viewLib() {
   const all = (await books()).sort((a, b) => (b.opened || b.added) - (a.opened || a.added)), last = all.find(b => b.opened && b.pos);
   const shown = all.filter(b => !filter || (filter === 1 ? pctRead(b) < 100 && b.opened : pctRead(b) === 100));
-  return h('main', { class: 'pg' }, h('header', { class: 'top' }, h('h1', { class: 'logo' }, '한편씩'), h('button', { class: 'btn pri sm', onclick: pick }, icon('plus'), '책 추가')),
+  return h('main', { class: 'pg lib' }, h('header', { class: 'top' }, h('h1', { class: 'logo' }, '한편씩'), h('button', { class: 'btn pri sm', onclick: pick }, icon('plus'), '책 추가')), installBar(),
     last && (() => { const i = epAt(last.plan, last.pos!.b), e = last.plan.episodes[i]; return h('a', { class: 'hero', href: `#/r/${last.id}/${i}` }, cover(last), h('div', { class: 'grow' }, h('small', {}, '이어보기'), h('strong', {}, last.title), h('span', { class: 'ep' }, `EP.${i + 1}`), h('span', { class: 'sub clip' }, e.title), h('div', { class: 'bar' }, h('i', { style: `width:${pctRead(last)}%` })))); })(),
     all.length ? h('div', { class: 'chips' }, ['전체', '읽는 중', '완독'].map((t, i) => h('button', { class: i === filter ? 'on' : '', 'aria-pressed': String(i === filter), onclick: () => { filter = i; route(); } }, t))) : null,
     all.length ? shown.length ? h('div', { class: 'grid' }, shown.map(b => h('a', { href: `#/b/${b.id}`, class: 'cell' }, cover(b), h('strong', { class: 'clip2' }, b.title), h('span', { class: 'sub' }, `${b.plan.episodes.length}화 · ${pctRead(b)}%`)))) : h('p', { class: 'empty' }, '해당하는 책이 없습니다.')
@@ -188,14 +191,46 @@ function viewReader(b: Book, blocks: Block[], i: number) {
 /* ---------- 설정 ---------- */
 async function viewSettings() {
   const est = await navigator.storage?.estimate?.().catch(() => null), per = await navigator.storage?.persisted?.().catch(() => false), inc = h('input', { type: 'checkbox' }) as HTMLInputElement;
-  const mb = (n = 0) => n > 1e9 ? (n / 1e9).toFixed(1) + 'GB' : Math.round(n / 1e6) + 'MB', standalone = matchMedia('(display-mode: standalone)').matches || (navigator as any).standalone;
+  const mb = (n = 0) => n > 1e9 ? (n / 1e9).toFixed(1) + 'GB' : Math.round(n / 1e6) + 'MB';
   return h('main', { class: 'pg' }, h('header', { class: 'top' }, h('h1', {}, '설정')),
-    !standalone && h('section', { class: 'card' }, h('h2', {}, 'iPhone에 설치하기'), h('p', { class: 'sub' }, 'Safari에서 공유 버튼을 누르고 "홈 화면에 추가"를 선택하세요. 설치한 앱의 서재는 Safari의 서재와 따로 저장되므로, 설치한 다음에 책을 넣으세요.')),
+    h('section', { class: 'card' }, h('h2', {}, '사용법'), !installed() && h('button', { class: 'btn pri', onclick: install }, '앱 설치'), h('button', { class: 'btn', onclick: () => tour() }, '사용법 보기')),
     await autoCard(),
     h('section', { class: 'card' }, h('h2', {}, '직접 백업'), h('p', { class: 'sub' }, '본문, 회차 구성, 읽은 위치를 파일 하나로 저장합니다. 기기를 옮길 때도 이 파일을 쓰세요.'), h('label', { class: 'stp' }, h('span', { class: 'grow' }, '원본 PDF도 포함 (용량이 커집니다)'), inc),
       h('div', { class: 'row2' }, h('button', { class: 'btn pri', onclick: async (e: any) => { const t = e.currentTarget; t.disabled = true; try { const bl = await exportAll(inc.checked); const nm = `hanpyeon-${new Date().toISOString().slice(0, 10)}.zip`; const s = sheet('백업 준비 완료', h('p', { class: 'sub' }, `${nm} · ${mb(bl.size) === '0MB' ? '1MB 미만' : mb(bl.size)}`), h('button', { class: 'btn pri', onclick: async () => { s.close(); if (await save(bl, nm)) await auto.markOut(); } }, '파일로 저장')); } catch (x: any) { toast('백업하지 못했습니다. ' + x.message); } t.disabled = false; } }, '백업 만들기'), h('button', { class: 'btn', onclick: () => chooseFile('.zip,application/zip', false, async ([f]) => { if (!await ask('백업 불러오기', '같은 책이 있으면 백업의 회차 구성과 읽은 위치로 바뀝니다.', '불러오기')) return; try { toast(`${await importAll(f)}권을 불러왔습니다.`); } catch (x: any) { toast(x.message); } }) }, '불러오기'))),
     h('section', { class: 'card' }, h('h2', {}, '저장 공간'), h('p', { class: 'sub' }, `${mb(est?.usage)} 사용 중 · ${per ? '자동 삭제 방지됨' : '기기 공간이 부족하면 지워질 수 있으니 백업해 두세요.'}`), h('p', { class: 'sub' }, '책과 기록은 이 기기에만 저장되며 서버로 보내지 않습니다.')),
     h('section', { class: 'card' }, h('h2', {}, '라이선스'), h('p', { class: 'sub' }, `한편씩 ${__VERSION__}`), h('p', { class: 'sub' }, '© 2026 William Dongyeon Kim · Apache License 2.0'), h('p', { class: 'sub' }, '글꼴: 프리텐다드, 리디바탕, 나눔명조 (SIL OFL 1.1)'), h('button', { class: 'btn', onclick: async () => { const t = await fetch('./notices.txt').then(r => r.text()).catch(() => '고지문을 열지 못했습니다.'); sheet('오픈소스 고지', h('pre', { class: 'lic' }, t)); } }, '오픈소스 고지 보기')), tabs('set'));
+}
+
+/* ---------- 설치와 사용법 ---------- */
+const flag = (k: string, v?: boolean): boolean => { try { if (v === undefined) return localStorage.getItem(k) === '1'; v ? localStorage.setItem(k, '1') : localStorage.removeItem(k); } catch { /* 저장 불가 */ } return !!v; };
+const rich = (s: string) => s.split(/(\{\w+\})/).map(x => { const m = x.match(/^\{(\w+)\}$/); return m ? h('span', { class: 'ii' }, icon(m[1] === 'more' ? 'dots' : m[1])) : x; });
+function guide(): Kid[] {
+  const w = way(); if (w === 'prompt') return [];
+  return [h('ol', { class: 'steps' }, STEPS[w].map(s => h('li', {}, h('span', {}, rich(s))))), w === 'inapp' && h('button', { class: 'btn', onclick: async (e: any) => { try { await navigator.clipboard.writeText(location.origin + location.pathname); e.target.textContent = '주소를 복사했습니다'; } catch { e.target.textContent = location.host; } } }, '주소 복사'), splitStorage() && h('p', { class: 'warn' }, '브라우저에 넣은 책은 설치한 앱에 보이지 않습니다. 먼저 설치하고, 책은 앱에서 넣으세요.')].filter(Boolean) as Kid[];
+}
+/** 지원하는 브라우저에서는 바로 설치 창을, 아니면 순서를 보여준다 */
+async function install() { if (way() === 'prompt') { if (await promptInstall()) toast('설치했습니다. 홈 화면이나 앱 목록에서 열 수 있습니다.'); return; } sheet('앱 설치', ...guide()); }
+function installBar() {
+  if (installed() || flag('noinstall')) return null;
+  const el = h('div', { class: 'inst' }, h('span', { class: 'grow' }, h('strong', {}, '앱으로 설치하기'), h('span', { class: 'sub' }, '전체 화면으로, 오프라인에서도 읽습니다')), h('button', { class: 'btn pri sm', onclick: install }, '설치'), ib('x', '설치 안내 닫기', () => { flag('noinstall', true); el.remove(); })); return el;
+}
+onInstallChange(() => { if (installed() || /^#?\/?$/.test(location.hash)) { if (!document.querySelector('.dim') && !document.body.className) route(); } });
+let toured = false;
+async function firstTour() { if (toured || flag('notour') || document.querySelector('.dim') || (await books()).length) return; toured = true; flag('notour', true); tour(true); }
+function tour(first = false) {
+  const rows = (...r: [string, string][]) => h('div', { class: 'demo', 'aria-hidden': 'true' }, r.map(([a, b]) => h('div', {}, h('span', { class: 'ep' }, a), h('span', {}, b))));
+  type Step = { t: string; b: () => Kid[] };
+  const steps: Step[] = [
+    { t: '책을 한 편씩 읽으세요', b: () => [rows(['EP.1', '제1장 (1/3)'], ['EP.2', '제1장 (2/3)'], ['EP.3', '제1장 (3/3)']), h('p', {}, '긴 PDF나 EPUB을 5~10분짜리 회차로 나눠 연재물처럼 읽습니다.'), h('p', { class: 'sub' }, '책은 이 기기에만 저장되고 서버로 보내지 않습니다.')] },
+    ...(installed() ? [] : [{ t: '먼저 앱으로 설치하세요', b: () => way() === 'prompt' ? [h('p', {}, '버튼을 한 번 누르면 홈 화면이나 바탕화면에 추가됩니다.'), h('button', { class: 'btn pri', onclick: async () => { const ok = await promptInstall(); draw(); if (ok) toast('설치했습니다. 홈 화면이나 앱 목록에서 열 수 있습니다.'); } }, '한 번에 설치')] : installed() ? [h('p', {}, '설치됐습니다.')] : guide() } as Step]),
+    { t: '책을 넣으면 알아서 나눕니다', b: () => [h('ol', { class: 'steps' }, ['서재에서 책 추가를 눌러 파일을 고르세요.', '파일 목차나 제목을 찾아 회차로 나눕니다.', '마음에 안 들면 작품 화면의 분편 조정에서 길이를 바꾸거나 합치고 나누세요.'].map(s => h('li', {}, h('span', {}, s)))), h('p', { class: 'sub' }, '스캔한 PDF는 글자 정보가 없어 OCR을 먼저 해야 합니다.')] },
+    { t: '화면을 눌러 메뉴를 여세요', b: () => [h('ol', { class: 'steps' }, ['본문을 한 번 누르면 메뉴가 나타나고, 다시 누르면 사라집니다.', '설정에서 글꼴, 글자 크기, 배경을 바꿉니다.', '오른쪽 위의 {page}를 누르면 그림과 표가 있는 원본 쪽을 봅니다.'].map(s => h('li', {}, h('span', {}, rich(s))))), h('p', { class: 'sub' }, '읽던 위치는 자동으로 기억합니다.')] },
+    { t: '백업 파일을 챙기세요', b: () => [h('p', {}, '앱을 지우면 서재도 함께 지워집니다.'), h('p', { class: 'sub' }, auto.canFolder() ? '설정에서 백업 폴더를 한 번 고르면 그 안에 자동으로 저장합니다.' : '저장할 때가 되면 알려 드립니다. 저장을 누르면 백업 파일이 만들어집니다.')] },
+  ];
+  let i = 0; const box = h('div', { class: 'tour' }), chk = h('input', { type: 'checkbox', checked: flag('notour'), onchange: (e: any) => flag('notour', e.target.checked) });
+  const draw = () => { const last = i === steps.length - 1; box.replaceChildren(h('div', { class: 'tour-b', 'aria-live': 'polite' }, h('p', { class: 'ep' }, `${i + 1} / ${steps.length}`), h('h3', {}, steps[i].t), ...steps[i].b().filter(Boolean) as Node[]),
+    h('div', { class: 'row2' }, i > 0 && h('button', { class: 'btn', onclick: () => { i--; draw(); } }, '이전'), h('button', { class: 'btn pri', onclick: () => { if (last) s.close(); else { i++; draw(); } } }, last ? '시작하기' : '다음'))); };
+  draw(); const s = sheet('사용법', box, first && h('label', { class: 'stp' }, h('span', { class: 'grow' }, '다시 보지 않기'), chk));
 }
 
 /* ---------- 자동 백업 ---------- */
