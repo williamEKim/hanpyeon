@@ -6,7 +6,7 @@ const str = (v: unknown, max = 500) => typeof v === 'string' ? v.slice(0, max) :
 const num = (v: unknown, d = 0) => typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : d;
 const isInt = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0;
 const arr = (v: unknown): any[] => Array.isArray(v) ? v : [];
-const TYPES: BlockType[] = ['p', 'h', 'note', 'toc', 'break', 'img'];
+const TYPES: BlockType[] = ['p', 'h', 'note', 'toc', 'break', 'img', 'code'];
 const METHODS: Method[] = ['auto', 'outline', 'headings', 'length', 'llm', 'manual'];
 
 export function cleanBlocks(v: unknown): Block[] | null {
@@ -15,6 +15,7 @@ export function cleanBlocks(v: unknown): Block[] | null {
     if (!x || !TYPES.includes(x.t) || typeof x.s !== 'string') return null; // 번호가 밀리므로 하나라도 깨지면 책 전체를 거부
     const b: Block = { t: x.t, s: x.s }; if (isInt(x.pg)) b.pg = x.pg; if (isInt(x.lv)) b.lv = x.lv; if (typeof x.z === 'number') b.z = x.z;
     const r: Ref[] = arr(x.r).filter(q => q && isInt(q.a) && q.a <= x.s.length && typeof q.l === 'string' && q.l && q.l.length <= 12).map(q => ({ a: q.a, l: q.l, ...(isInt(q.n) && isInt(q.m) && q.n < q.m && q.m <= v.length && q.m - q.n <= 12 ? { n: q.n, m: q.m } : {}) })); if (r.length) b.r = r;
+    const c = arr(x.c).filter(q => Array.isArray(q) && isInt(q[0]) && isInt(q[1]) && q[0] < q[1] && q[1] <= x.s.length).map(q => [q[0], q[1]] as [number, number]).filter((q, i, a) => !i || q[0] >= a[i - 1][1]); if (c.length) b.c = c;
     if (x.t === 'img') {
       b.k = x.k === 'tbl' ? 'tbl' : 'fig'; if (num(x.ar) > 0) b.ar = Math.min(50, Math.max(0.02, x.ar)); if (typeof x.src === 'string' && x.src.length < 500) b.src = x.src;
       const q = arr(x.box); if (q.length === 4 && q.every(n => typeof n === 'number' && n >= 0 && n <= 1) && q[2] > q[0] && q[3] > q[1]) b.box = q as [number, number, number, number]; if (!b.src && !(b.box && b.pg !== undefined)) return null;

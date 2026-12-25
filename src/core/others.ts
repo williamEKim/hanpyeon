@@ -17,12 +17,19 @@ export const MIME: Record<string, string> = { jpg: 'image/jpeg', jpeg: 'image/jp
 const usable = (z: Record<string, Uint8Array>, p: string) => { const u = z[p]; if (!u || !MIME[p.split('.').pop()!.toLowerCase()] || u.length < 300) return null; const ar = ratio(u); return ar ? { src: p, ar } : { src: p }; };
 /** 저장해 둔 EPUB·DOCX에서 그림 하나를 꺼낸다 */
 export function readPicture(buf: ArrayBuffer, path: string): Blob | null { const z = unzipSync(new Uint8Array(buf), { filter: f => f.name === path }), type = MIME[path.split('.').pop()!.toLowerCase()]; return z[path] && type ? new Blob([z[path] as any], { type }) : null; }
+const OPEN = '\u{f0002}', SHUT = '\u{f0003}';
+/** 문장 속 코드의 시작과 끝 표식을 위치로 바꾼다 */
+function unmark(b: Block) {
+  let o = '', from = -1, i = 0; const cuts: number[] = [], c: [number, number][] = [];
+  for (const ch of b.s) { if (ch === OPEN) { from = o.length; cuts.push(i); } else if (ch === SHUT) { if (from >= 0 && o.slice(from).trim()) { const t = o.slice(from); c.push([from + t.length - t.trimStart().length, from + t.trimEnd().length]); } from = -1; cuts.push(i); } else o += ch; i += ch.length; }
+  for (const r of b.r || []) r.a -= cuts.filter(q => q < r.a).length * 2; b.s = o; if (c.length && b.t !== 'h') b.c = c;
+}
 /** HTML에서 글자만 꺼낸다. 스크립트·스타일·링크 동작은 가져오지 않는다. */
 export function walkHtml(root: Element, blocks: Block[], ids?: Map<string, number>, prefix = '', picture?: (src: string) => { src: string; ar?: number } | null) {
   let buf = '', kind: Element | null = null; const marks: Ref[] = [];
   // 주석 번호는 글 사이에 표식으로 넣어 두고, 공백 정리가 끝난 뒤 위치로 바꾼다
   const M = /\u{f0000}(\d+)\u{f0001}/u;
-  const push = (b: Block) => { let m; while ((m = b.s.match(M))) { const a = b.s.slice(0, m.index!).trimEnd().length; b.s = b.s.slice(0, a) + (a < m.index! ? ' ' : '') + b.s.slice(m.index! + m[0].length); const { k, ...q } = marks[+m[1]]; (b.r ||= []).push(k ? { ...q, a, k } : { ...q, a }); } b.s = b.s.trimEnd(); if (b.s) blocks.push(b); };
+  const push = (b: Block) => { let m; while ((m = b.s.match(M))) { const a = b.s.slice(0, m.index!).trimEnd().length; b.s = b.s.slice(0, a) + (a < m.index! ? ' ' : '') + b.s.slice(m.index! + m[0].length); const { k, ...q } = marks[+m[1]]; (b.r ||= []).push(k ? { ...q, a, k } : { ...q, a }); } if (/[\u{f0002}\u{f0003}]/u.test(b.s)) unmark(b); b.s = b.s.trimEnd(); if (b.s) blocks.push(b); };
   let pics: Block[] = []; const settle = () => { if (pics.length) { blocks.push(...pics); pics = []; } };
   const role = (e: Element) => `${e.getAttribute('epub:type') || ''} ${e.getAttribute('role') || ''}`;
   const flush = () => {
@@ -44,6 +51,11 @@ export function walkHtml(root: Element, blocks: Block[], ids?: Map<string, numbe
     }
     if (tag === 'SVG') { e.querySelectorAll('image').forEach(go); return; }
     if (/^(SCRIPT|STYLE|HEAD|RT|RP|TEMPLATE)$/.test(tag)) return;
+    if (tag === 'PRE') { // 줄바꿈과 들여쓰기를 그대로 둔다
+      flush(); const id = e.getAttribute('id'); if (id && ids) ids.set(`${prefix}#${id}`, blocks.length); if (ids) e.querySelectorAll('[id]').forEach(x => ids.set(`${prefix}#${x.id}`, blocks.length));
+      let t = ''; const read = (x: Node) => { if (x.nodeType === 3) t += x.textContent; else if (x.nodeType === 1) { const g = (x as Element).tagName.toUpperCase(); if (g === 'BR') t += '\n'; else if (!/^(SCRIPT|STYLE)$/.test(g)) x.childNodes.forEach(read); } }; e.childNodes.forEach(read);
+      const s = t.replace(/\r\n?/g, '\n').replace(/\t/g, '    ').replace(/\u00a0/g, ' ').replace(/[ ]+$/gm, '').replace(/^\n+|\s+$/g, ''); if (s.trim()) blocks.push({ t: 'code', s }); return;
+    }
     const isB = BLOCK.has(tag); if (isB) { flush(); kind = e; }
     const id = e.getAttribute('id'); if (id && ids) ids.set(`${prefix}#${id}`, blocks.length);
     if (tag === 'A' || tag === 'SUP') {
@@ -56,7 +68,7 @@ export function walkHtml(root: Element, blocks: Block[], ids?: Map<string, numbe
     }
     if (tag === 'BR') { buf += '\n'; return; } if (tag === 'HR') { blocks.push({ t: 'break', s: '* * *' }); return; }
     if (tag === 'TD' || tag === 'TH') buf += ' ';
-    const from = blocks.length; e.childNodes.forEach(go);
+    const from = blocks.length, mark = /^(CODE|KBD|SAMP|TT)$/.test(tag) && !e.querySelector('p,div,br'); if (mark) buf += OPEN; e.childNodes.forEach(go); if (mark) buf += SHUT;
     if (isB) { flush(); kind = e.parentElement; }
     if (/(foot|end|rear)notes?\b/.test(role(e)) || /^(foot|end)note-\d+$/.test(id || '')) for (let i = from; i < blocks.length; i++) if (blocks[i].t === 'p') blocks[i].t = 'note';
   };
@@ -101,7 +113,7 @@ export async function importDocx(buf: ArrayBuffer, fallback: string): Promise<Do
   // mammoth은 그림을 본문 순서대로 넘기므로, 문서 안의 그림 참조 순서와 짝짓는다
   let n = 0; const z = unzipSync(new Uint8Array(buf), { filter: f => /^word\/(document\.xml|_rels\/document\.xml\.rels|media\/)/.test(f.name) }), xmlOf = (p: string) => z[p] ? strFromU8(z[p]) : '';
   const rels = new Map([...xmlOf('word/_rels/document.xml.rels').matchAll(/<Relationship\b[^>]*>/g)].map(m => [m[0].match(/\bId="([^"]*)"/)?.[1] || '', m[0].match(/\bTarget="([^"]*)"/)?.[1] || ''])), order = [...xmlOf('word/document.xml').matchAll(/<a:blip\b[^>]*r:embed="([^"]+)"|<v:imagedata\b[^>]*r:id="([^"]+)"/g)].map(m => join('word/x', rels.get(m[1] || m[2]) || ''));
-  const mammoth: any = await import('mammoth/mammoth.browser.js'); const { value } = await (mammoth.default || mammoth).convertToHtml({ arrayBuffer: buf }, { convertImage: (mammoth.default || mammoth).images.imgElement(async () => ({ src: `pic${n++}` })) });
+  const mammoth: any = await import('mammoth/mammoth.browser.js'); const { value } = await (mammoth.default || mammoth).convertToHtml({ arrayBuffer: buf }, { styleMap: ['HTML Preformatted', 'HTML 미리 서식이 지정됨', '미리 서식이 지정된 HTML', 'Code', 'Source Code', 'Code Block', '코드'].map(n => `p[style-name='${n}'] => pre:separator('\n')`), convertImage: (mammoth.default || mammoth).images.imgElement(async () => ({ src: `pic${n++}` })) });
   const blocks: Block[] = [], ids = new Map<string, number>(); walkHtml(new DOMParser().parseFromString(value, 'text/html').body, blocks, ids, '', s => n === order.length && order[+s.slice(3)] ? usable(z, order[+s.slice(3)]) : null); linkNotes(blocks, r => (r.k ? ids.get(r.k) ?? null : null));
   if (!blocks.length) throw new Error('EMPTY');
   return { title: fallback, author: '', blocks, outline: [], pages: 0, warnings: [] };

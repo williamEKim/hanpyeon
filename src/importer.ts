@@ -19,7 +19,7 @@ export async function renderPart(pdf: any, n: number, box: [number, number, numb
   await page.render({ canvas: c, viewport: vp }).promise; page.cleanup(); return c;
 }
 /** 읽는 속도 계산에 쓸 본문 언어 */
-const langOf = (doc: Doc): 'ko' | 'en' => { let k = 0, e = 0; for (const b of doc.blocks) { k += (b.s.match(/[가-힣]/g) || []).length; e += (b.s.match(/[A-Za-z]/g) || []).length; } return k * 3 > e ? 'ko' : 'en'; };
+const langOf = (doc: Doc): 'ko' | 'en' => { let k = 0, e = 0; for (const b of doc.blocks) { if (b.t === 'code') continue; k += (b.s.match(/[가-힣]/g) || []).length; e += (b.s.match(/[A-Za-z]/g) || []).length; } return k * 3 > e ? 'ko' : 'en'; };
 const err = (k: string): string | undefined => ({
   SCANNED: T.eScan,
   DRM: T.eDrm, PasswordException: T.ePass, InvalidPDFException: T.eBad, EMPTY: T.eEmpty, EPUB: T.eEpub,

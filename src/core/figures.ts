@@ -1,5 +1,5 @@
 // PDF의 그리기 명령에서 삽화와 표의 영역을 찾는다. 그림 자체는 저장하지 않고 위치만 기록한다.
-export interface Fig { x0: number; y0: number; x1: number; y1: number; k: 'fig' | 'tbl'; id?: string }
+export interface Fig { x0: number; y0: number; x1: number; y1: number; k: 'fig' | 'tbl'; id?: string; grid?: boolean }
 export interface Box { x0: number; y0: number; x1: number; y1: number }
 export interface Txt { x: number; y: number; w: number; z: number; s: string }
 type Mat = number[];
@@ -20,9 +20,9 @@ function group<T extends Box>(xs: T[], g: number): T[][] {
 }
 const bounds = (xs: Box[]): Box => xs.reduce((a, b) => join(a, b));
 
-export function findFigures(ops: { fnArray: number[]; argsArray: any[] }, OPS: Record<string, number>, view: Mat, w: number, h: number, texts: Txt[], turned: Box[] = []): Fig[] {
+export function findFigures(ops: { fnArray: number[]; argsArray: any[] }, OPS: Record<string, number>, view: Mat, w: number, h: number, texts: Txt[], turned: Box[] = [], frames: (Box & { style: string })[] = []): Fig[] {
   const page: Box = { x0: 0, y0: 0, x1: w, y1: h }; let m = view, clip = page, pend = false, fill = '#000000', stack: [Mat, Box, string][] = [];
-  const images: Fig[] = [], paths: (Box & { hue: boolean })[] = [];
+  const bands: (Box & { style: string })[] = [], images: Fig[] = [], paths: (Box & { hue: boolean })[] = [];
   const O = OPS, isImg = new Set([O.paintImageXObject, O.paintInlineImageXObject, O.paintImageMaskXObject, O.paintImageXObjectRepeat]);
   ops.fnArray.forEach((f, i) => {
     const a = ops.argsArray[i];
@@ -32,10 +32,13 @@ export function findFigures(ops: { fnArray: number[]; argsArray: any[] }, OPS: R
     else if (f === O.clip || f === O.eoClip) pend = true;
     else if (f === O.constructPath) {
       const r = a?.[2]; if (!r || !Number.isFinite(r[0])) { pend = false; return; } const b = box(m, r), op = a[0]; if (pend) { clip = cut(clip, b); pend = false; }
-      if (op === O.endPath) return; const fillOnly = op === O.fill || op === O.eoFill; if (fillOnly && /^#f[a-f0-9]f[a-f0-9]f[a-f0-9]$/i.test(fill)) return;
+      if (op === O.endPath) return; const fillOnly = op === O.fill || op === O.eoFill;
+      { const q = cut(b, clip); if (op !== O.stroke && op !== O.closeStroke && !/^#f[c-f]f[c-f]f[c-f]$/i.test(fill) && W(q) > w * 0.2 && H(q) > 6 && H(q) < h * 0.95 && W(q) < w * 0.98) bands.push({ ...q, style: fill }); } if (fillOnly && /^#f[a-f0-9]f[a-f0-9]f[a-f0-9]$/i.test(fill)) return;
       const c = cut(b, clip); if (c.x1 < c.x0 || c.y1 < c.y0 || W(c) > w * 0.98 && H(c) > h * 0.9) return; paths.push({ ...c, hue: op !== O.stroke && op !== O.closeStroke && colour(fill) });
     } else if (isImg.has(f)) { const b = cut(box(m, [0, 0, 1, 1]), clip); if (W(b) > 1 && H(b) > 1) images.push({ ...b, k: 'fig', id: String(typeof a?.[0] === 'string' ? a[0] : '') }); }
   });
+  // 글을 담은 상자: 배경색(줄마다 나눠 칠한 것은 잇는다)과 네 변을 두른 테두리
+  for (const x of bands.sort((a, b) => a.y0 - b.y0)) { const p = frames.find(f => f.style === x.style && Math.abs(f.x0 - x.x0) < 2 && Math.abs(f.x1 - x.x1) < 2 && x.y0 - f.y1 < 1.5); if (p) p.y1 = Math.max(p.y1, x.y1); else frames.push(x); }
   const lines = texts.filter(t => t.s.trim()), inside = (b: Box) => lines.filter(t => t.x + t.w / 2 > b.x0 && t.x + t.w / 2 < b.x1 && t.y - t.z * 0.3 > b.y0 && t.y - t.z * 0.3 < b.y1);
   const total = lines.reduce((n, t) => n + t.s.length, 0), share = (b: Box) => total ? inside(b).reduce((n, t) => n + t.s.length, 0) / total : 0;
   const out: Fig[] = [];
@@ -49,6 +52,7 @@ export function findFigures(ops: { fnArray: number[]; argsArray: any[] }, OPS: R
   // 2. 선으로 짜인 표
   const hs: Box[] = [], vs: Box[] = []; const T = 2.2;
   for (const p of paths) { if (H(p) <= T && W(p) > 24) hs.push(p); else if (W(p) <= T && H(p) > 6) vs.push(p); else if (W(p) > 24 && H(p) > 7) { const e = { ...p }; hs.push({ ...e, y1: p.y0 }, { ...e, y0: p.y1 }); vs.push({ ...e, x1: p.x0 }, { ...e, x0: p.x1 }); } }
+  for (const g of group([...hs, ...vs], 2)) { const b = bounds(g), side = (e: number, k: 'x0' | 'x1') => g.some(x => W(x) <= T && Math.abs(x[k] - e) < 2.5 && H(x) > H(b) * 0.9), lid = (e: number, k: 'y0' | 'y1') => g.some(x => H(x) <= T && Math.abs(x[k] - e) < 2.5 && W(x) > W(b) * 0.9); if (W(b) > w * 0.2 && H(b) > 8 && side(b.x0, 'x0') && side(b.x1, 'x1') && (lid(b.y0, 'y0') || lid(b.y1, 'y1')) && !frames.some(f => Math.abs(f.x0 - b.x0) < 8 && Math.abs(f.x1 - b.x1) < 8 && f.y0 < b.y1 && b.y0 < f.y1)) frames.push({ ...b, style: 'line' }); }
   const uniq = (v: number[], g: number) => [...v].sort((a, b) => a - b).filter((x, i, a) => !i || x - a[i - 1] > g).length;
   const tables: Fig[] = [];
   /** 줄별로 묶은 글. 글이 뚝 떨어져 있는 줄이 많으면 열이 있는 표다 */
@@ -57,7 +61,7 @@ export function findFigures(ops: { fnArray: number[]; argsArray: any[] }, OPS: R
   for (const g of group([...hs, ...vs], 3)) { // 격자
     const b = bounds(g), H1 = g.filter(x => H(x) <= T && W(x) > W(b) * 0.2), V1 = g.filter(x => W(x) <= T && x.y1 - x.y0 > H(b) * 0.12), rows = uniq(H1.map(x => x.y0), 5), cols = uniq(V1.map(x => x.x0), 5);
     if (W(b) < 60 || H(b) < 24) continue; const t = inside(b); if (t.length < 4) continue;
-    if (rows >= 3 && cols >= 3 && !paths.some(p => p.hue && near(b, p, 0) && W(p) * H(p) > 80) && columns(b) && !(share(b) > 0.85 && H(b) > h * 0.7 && rows < 4)) tables.push({ ...b, k: 'tbl' });
+    if (rows >= 3 && cols >= 3 && !paths.some(p => p.hue && near(b, p, 0) && W(p) * H(p) > 80) && columns(b) && !(share(b) > 0.85 && H(b) > h * 0.7 && rows < 4)) tables.push({ ...b, k: 'tbl', grid: true });
   }
   // 칸마다 따로 그은 선을 한 줄로 잇는다
   const whole: Box[] = []; for (const x of [...hs].sort((a, b) => Math.round(a.y0) - Math.round(b.y0) || a.x0 - b.x0)) { const p = whole.find(q => Math.abs(q.y0 - x.y0) < 1.5 && x.x0 - q.x1 < 3 && q.x0 - x.x1 < 3); if (p) Object.assign(p, join(p, x)); else whole.push({ x0: x.x0, y0: x.y0, x1: x.x1, y1: x.y1 }); }

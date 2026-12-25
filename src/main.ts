@@ -22,7 +22,7 @@ function h(tag: string, props: Record<string, any> = {}, ...kids: Kids[]): HTMLE
 }
 const P: Record<string, string> = {
   share: 'M12 15V4M8.500 7.500L12 4l3.500 3.500M7 11H5v9h14v-9h-2', dots: 'M6 12h.01M12 12h.01M18 12h.01', add: 'M5 5h14v14H5zM12 9v6M9 12h6',
-  back: 'M15 5l-7 7 7 7', next: 'M9 5l7 7-7 7', plus: 'M12 5v14M5 12h14', lib: 'M5 4h4v16H5zM10 4h4v16h-4zM15.5 5l3.8-1 3 15-3.8 1z', gear: 'M12 9a3 3 0 100 6 3 3 0 000-6zM19 12l2-1.5-2-3.5-2.4 1a7 7 0 00-1.7-1L14.5 4h-5l-.4 3a7 7 0 00-1.7 1L5 7 3 10.500 5 12l-2 1.500L5 17l2.400-1a7 7 0 001.700 1l.4 3h5l.4-3a7 7 0 001.700-1l2.400 1 2-3.500z',
+  copy: 'M9 9h11v11H9zM5 15H4V4h11v1', back: 'M15 5l-7 7 7 7', next: 'M9 5l7 7-7 7', plus: 'M12 5v14M5 12h14', lib: 'M5 4h4v16H5zM10 4h4v16h-4zM15.5 5l3.8-1 3 15-3.8 1z', gear: 'M12 9a3 3 0 100 6 3 3 0 000-6zM19 12l2-1.5-2-3.5-2.4 1a7 7 0 00-1.7-1L14.5 4h-5l-.4 3a7 7 0 00-1.7 1L5 7 3 10.500 5 12l-2 1.500L5 17l2.400-1a7 7 0 001.700 1l.4 3h5l.4-3a7 7 0 001.700-1l2.400 1 2-3.500z',
   list: 'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01', page: 'M6 3h9l4 4v14H6zM15 3v4h4', more: 'M12 6h.01M12 12h.01M12 18h.01', cut: 'M4 12h3M10.500 12h3M17 12h3M8 5l4 4 4-4M8 19l4-4 4 4', check: 'M5 12l5 5 9-10', x: 'M6 6l12 12M18 6L6 18', sort: 'M7 5v14M4 16l3 3 3-3M17 19V5M14 8l3-3 3 3',
 };
 const icon = (n: string) => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true'); const p = document.createElementNS(s.namespaceURI, 'path'); p.setAttribute('d', P[n]); s.append(p); return s as unknown as Node; };
@@ -189,8 +189,11 @@ function viewReader(b: Book, blocks: Block[], i: number) {
     const size = () => { const c = box.firstElementChild as HTMLElement | null; if (c) { c.style.width = z * 100 + '%'; box.classList.toggle('mid', z === 1); } };
     picture(b, x, Math.min(3200, innerWidth * Math.min(devicePixelRatio, 3) * 2)).then(c => { box.replaceChildren(c); size(); }).catch(() => { box.textContent = T.figLost; });
   };
-  const text = (x: Block): Kids => { if (!x.r?.length) return x.s; const o: Kid[] = []; let q = 0; for (const r of x.r) { o.push(x.s.slice(q, r.a)); q = r.a; o.push(r.n === undefined ? h('sup', { class: 'fn' }, r.l) : h('button', { class: 'fn', 'aria-label': T.noteOpen(r.l), onclick: (ev: Event) => { ev.stopPropagation(); note(r); } }, r.l)); } o.push(x.s.slice(q)); return o; };
-  for (let k = skip; k < e.end; k++) { if (hideNotes && linked.has(k)) continue; const x = blocks[k], n = x.t === 'img' ? pic(x) : h(x.t === 'h' ? 'h3' : 'p', { class: x.t }, text(x)); nodes.push([k, n]); art.append(n); }
+  // 문장 속 코드 구간을 나눠서 표시한다
+  const plain = (x: Block, a: number, z: number): Kid[] => { const o: Kid[] = []; let q = a; for (const [s, t] of x.c || []) { const f = Math.max(s, q), g = Math.min(t, z); if (f >= g) continue; if (f > q) o.push(x.s.slice(q, f)); o.push(h('code', {}, x.s.slice(f, g))); q = g; } if (q < z) o.push(x.s.slice(q, z)); return o; };
+  const codeBox = (x: Block) => { const b = ib('copy', T.copyCode, async ev => { ev.stopPropagation(); try { await navigator.clipboard.writeText(x.s); b.replaceChildren(icon('check')); setTimeout(() => b.replaceChildren(icon('copy')), 1400); toast(T.codeCopied); } catch { sheet(T.code, h('textarea', { rows: 12, readOnly: true, value: x.s })); } }); return h('div', { class: 'code' }, h('pre', { tabIndex: 0, 'aria-label': T.code }, h('code', {}, x.s)), b); };
+  const text = (x: Block): Kids => { if (!x.r?.length) return plain(x, 0, x.s.length); const o: Kid[] = []; let q = 0; for (const r of x.r) { o.push(...plain(x, q, r.a)); q = r.a; o.push(r.n === undefined ? h('sup', { class: 'fn' }, r.l) : h('button', { class: 'fn', 'aria-label': T.noteOpen(r.l), onclick: (ev: Event) => { ev.stopPropagation(); note(r); } }, r.l)); } o.push(...plain(x, q, x.s.length)); return o; };
+  for (let k = skip; k < e.end; k++) { if (hideNotes && linked.has(k)) continue; const x = blocks[k], n = x.t === 'img' ? pic(x) : x.t === 'code' ? codeBox(x) : h(x.t === 'h' ? 'h3' : 'p', { class: x.t }, text(x)); nodes.push([k, n]); art.append(n); }
   const nav = (d: number) => { const j = i + d; if (j < 0) return toast(T.isFirst); if (j >= eps.length) return toast(T.isLast); if (d > 0) done(); target = j; location.replace(`#/r/${b.id}/${j}`); };
   let target = -1;
   const bar = h('i', {}), pctEl = h('span', {}, '0%');
