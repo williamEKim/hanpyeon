@@ -78,8 +78,11 @@ export function findCode(lines: CLine[], c: Ctx): Map<CLine, Group> {
     }
     const str = render(g, c, inf[s].f ? frameOf : undefined); if (!/[\p{L}\p{N}]/u.test(str)) continue; const gr = { ls: g, s: str }; g.forEach(q => out.set(q, gr));
   }
+  // 책 전체를 보고 확실한 코드가 몇 군데 이상 있을 때만 쓴다. 소설 속 편지나 화면 글이 코드가 되지 않게 한다
+  const gs = [...new Set(out.values())].map(g => g.s.split('\n').filter(sure).length).filter(Boolean), n = gs.reduce((a, b) => a + b, 0); if (!(gs.length >= 3 && n >= 4 || n >= 8)) out.clear();
   return out;
 }
+const sure = (s: string) => /[;{}]\s*(\/[/*].*)?$/.test(s) && /[=(){}]|^\s*(return|break|continue)\b/.test(s) || /^\s*([$#%→❯]|>>>|\w+@[\w-]+[:~ ].*[$#])\s*[a-z.\/][\w.\/-]*(\s|$)/.test(s) || /[=!]=|&&|\|\||->|::|\+\+|\+=/.test(s) || /\w\([^)가-힣]*\)\s*[;:{]?$/.test(s) || /^\s*(#\s*(include|define|ifn?def|endif)|def \w+\(|class \w+|import [\w.]+$|from \S+ import|(public|private|static|const|let|var|function|void|int|char|struct) \w|sudo |<\/?\w+[ >\/])/.test(s) || /^\s*[\w.[\]]+ = \S/.test(s);
 const plain = (s: string) => s.replace(/[\u0000-\u0008\u000b-\u001f\u200b\ufeff\u00ad]/g, '').replace(/[\ufb00-\ufb06]/g, x => x.normalize('NFKC')).replace(/[−‐‑]/g, '-').replace(/[‘’]/g, "'").replace(/ˆ/g, '^').replace(/[˜∼]/g, '~').replace(/\u00a0/g, ' ');
 /** 글자의 가로 위치로 들여쓰기와 빈칸을 되살린다 */
 function render(g: CLine[], c: Ctx, frameOf?: (l: CLine) => Frame | undefined): string {

@@ -36,7 +36,7 @@ function chop(bs: Block[], s: number, e: number, target: number): number[] {
       const p = bs[i - 1], c = bs[i];
       let cost = d;
       if (p.t === 'break') cost -= step * 0.3; else if (c.t === 'h') cost -= step * 0.35;
-      if (p.t === 'h' || c.t === 'note' || c.t === 'break' || c.t === 'img') cost += step; else if (c.t === 'code' || p.t === 'code') cost += step * 0.1;
+      if (p.t === 'h' || c.t === 'note' || c.t === 'break' || c.t === 'img') cost += step; else if (p.t === 'quote') cost += step * 0.5; else if (c.t === 'code' || p.t === 'code') cost += step * 0.1;
       if (/^["“「『]/.test(c.s) && /["”」』]$/.test(p.s)) cost += step * 0.08; // 대화 한가운데는 피한다
       if (cost < bs0) { bs0 = cost; best = i; }
     }
@@ -94,7 +94,7 @@ export function splitAt(p: Plan, bs: Block[], i: number, b: number, title: strin
 export function candidates(bs: Block[]): number[] {
   const out: number[] = [];
   bs.forEach((b, i) => {
-    if (b.t === 'toc' || b.t === 'note' || b.t === 'break' || b.t === 'img' || b.t === 'code') return;
+    if (b.t === 'toc' || b.t === 'note' || b.t === 'break' || b.t === 'img' || b.t === 'code' || b.t === 'quote') return;
     const p = bs[i - 1];
     if (b.t === 'h' || (b.s.length <= 40 && !/[.!?…,"”’]$/.test(b.s) && !/^["“‘]/.test(b.s)) || p?.t === 'break') out.push(i);
   });

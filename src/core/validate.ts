@@ -6,7 +6,7 @@ const str = (v: unknown, max = 500) => typeof v === 'string' ? v.slice(0, max) :
 const num = (v: unknown, d = 0) => typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : d;
 const isInt = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0;
 const arr = (v: unknown): any[] => Array.isArray(v) ? v : [];
-const TYPES: BlockType[] = ['p', 'h', 'note', 'toc', 'break', 'img', 'code'];
+const TYPES: BlockType[] = ['p', 'h', 'note', 'toc', 'break', 'img', 'code', 'quote'];
 const METHODS: Method[] = ['auto', 'outline', 'headings', 'length', 'llm', 'manual'];
 
 export function cleanBlocks(v: unknown): Block[] | null {

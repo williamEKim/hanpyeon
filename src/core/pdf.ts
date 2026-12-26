@@ -2,6 +2,7 @@ import type { Block, Doc, Mark, Ref } from './types.ts';
 import { bare, LABEL, linkNotes } from './notes.ts';
 import { learn } from './wrap.ts';
 import { dropRepeated, findFigures, type Box, type Fig } from './figures.ts';
+import { findQuotes, type QLine, type Quote } from './quote.ts';
 import { codeFrames, codey, findCode, monoFonts, monoShare, type Frame } from './code.ts';
 import { headingLevel, isBreak, isTocTitle, norm, TOC_LINE } from './headings.ts';
 
@@ -235,6 +236,7 @@ export function assemble(raw: Line[][], heights: number[], figs: Fig[][] = [], w
   for (const i of tocPg) for (const l of pages[i]) if (TOC_LINE.test(l.s)) { const k = norm(l.s.replace(/(?:[.·…․‥]\s*)*\s*\d+\s*$/, '')); if (k.length >= 3) printed.add(k); }
 
   const frames = codeFrames(boxes, pages, mono), codes = findCode(lines, { mono, frames, body, lead, skip: l => tocPg.has(l.pg), left: l => met(l as Line).left, right: l => met(l as Line).right });
+  if (!codes.size) for (const l of lines) delete l.c; // 코드 책이 아니면 문장 속 코드 표시도 하지 않는다
 
   // 쪽 아래 작은 글씨 = 각주
   const notes = new Set<Line>();
@@ -260,6 +262,11 @@ export function assemble(raw: Line[][], heights: number[], figs: Fig[][] = [], w
     return 0;
   };
 
+  // 작은 글씨로 들여 쓴 인용문·머리글. 쪽 아래에 걸려 각주로 잡힌 줄도 되찾는다
+  const quotes: Map<QLine, Quote> = findQuotes(lines, { body, lead, notes, skip: (l, i) => tocPg.has(l.pg) || codes.has(l as Line) || isBreak(l.s) || (notes.has(l as Line) ? !!headingLevel(l.s) : head(i) > 0), left: l => met(l as Line).left, right: l => met(l as Line).right, pic: l => before.has(l as Line) });
+  for (const l of quotes.keys()) notes.delete(l as Line);
+  const edge = (l: Line): Metric => { const q = quotes.get(l), m = met(l); return q ? { left: m.left + q.left, right: m.right + q.right } : m; };
+
   const blocks: Block[] = [], lineBlock = new Map<Line, number>();
   let cur: { b: Block; ls: Line[] } | null = null, hold: { b: Block; ls: Line[] }[] = [], prev: Line | null = null, note: { b: Block; ls: Line[] } | null = null;
   const emit = (x: { b: Block; ls: Line[] }) => {
@@ -281,12 +288,12 @@ export function assemble(raw: Line[][], heights: number[], figs: Fig[][] = [], w
   let headLv = 0;
   for (let i = 0; i < lines.length; i++) {
     const l = lines[i], pics = before.get(l); let gapped = false;
-    if (pics) { gapped = !!cur && cur.b.t === 'p' && !!prev && !END.test(prev.s); for (const x of pics) cur ? hold.push(pic(x)) : emit(pic(x)); }
+    if (pics) { gapped = !!cur && (cur.b.t === 'p' || cur.b.t === 'quote') && !!prev && !END.test(prev.s); for (const x of pics) cur ? hold.push(pic(x)) : emit(pic(x)); }
     const cg = codes.get(l); if (cg) {
       if (cg.ls[0] !== l) continue;
       const x = { b: { t: 'code', s: cg.s, pg: l.pg } as Block, ls: cg.ls as Line[] };
       for (const q of x.ls.slice(1)) for (const f of before.get(q) || []) cur ? hold.push(pic(f)) : emit(pic(f));
-      if (cur && cur.b.t === 'p' && prev && (prev.pg !== l.pg || prev.col !== l.col) && !END.test(prev.s) && !/[:：]$/.test(prev.s)) { hold.push(x); continue; } // 문장 중간에 끼어든 코드
+      if (cur && (cur.b.t === 'p' || cur.b.t === 'quote') && prev && (prev.pg !== l.pg || prev.col !== l.col) && !END.test(prev.s) && !/[:：]$/.test(prev.s)) { hold.push(x); continue; } // 문장 중간에 끼어든 코드
       close(); emit(x); prev = null; continue;
     }
     if (notes.has(l)) {
@@ -304,18 +311,18 @@ export function assemble(raw: Line[][], heights: number[], figs: Fig[][] = [], w
       prev = l; continue;
     }
     let brk = !cur || cur.b.t === 'h' || !prev; const no = entryNo(l);
-    if (no && !brk && (no === lastNo + 1 && (no > 1 || END.test(prev!.s)) && (l.x - met(l).left < body * 2.5) && (l.key || !l.lead || END.test(prev!.s)))) brk = true;
+    if (no && !brk && (no === lastNo + 1 && (no > 1 || END.test(prev!.s)) && (l.x - edge(l).left < body * 2.5) && (l.key || !l.lead || END.test(prev!.s)))) brk = true;
     if (!brk && /^[●■◆○◇□▶▷※•]\s*\S/.test(l.s)) brk = true;
     if (!brk && prev) {
-      const m = met(l), pm = met(prev), same = prev.pg === l.pg && prev.col === l.col, ind = l.x - m.left, pind = prev.x - pm.left;
-      if (Math.abs(l.z - prev.z) > body * 0.12) brk = true;
+      const m = edge(l), pm = edge(prev), same = prev.pg === l.pg && prev.col === l.col, ind = l.x - m.left, pind = prev.x - pm.left;
+      if (quotes.get(l) !== quotes.get(prev) || Math.abs(l.z - prev.z) > body * 0.12) brk = true;
       else if (same && !gapped && l.y - prev.y > lead * 1.45) brk = true;
       else if (ind > body * 0.6 && ind < body * 4 && Math.abs(ind - pind) > body * 0.5) brk = true;
       else if (ind > body * 0.6 && cur!.ls.length === 1 && END.test(prev.s)) brk = true;
       else if (pm.right - prev.r > (tokenW(l.s) + 0.6) * body && (END.test(prev.s) || TALK.test(l.s) || pm.right - prev.r > 6 * body)) brk = true;
       else if (TALK.test(l.s) && /^["“「『]/.test(l.s) && END.test(prev.s) && pm.right - prev.r > body * 1.2) brk = true;
     }
-    if (brk) { close(); cur = start('p', l); if (no) lastNo = no; } else add(cur!, prev!, l);
+    if (brk) { close(); cur = start(quotes.has(l) ? 'quote' : 'p', l); if (no) lastNo = no; } else add(cur!, prev!, l);
     prev = l;
   }
   close(); wait.forEach(x => emit(pic(x)));

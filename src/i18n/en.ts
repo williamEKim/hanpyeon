@@ -8,7 +8,7 @@ export const en: Messages = {
   total: m => `About ${m} to read`, bookSum: (n, c) => `${s(n, 'episode')} · ${c}`, cell: (n, p) => `${n} ep · ${p}%`,
   splitDone: (n, by) => `Split into ${s(n, 'episode')} (by ${by.toLowerCase()}).`, editHelp: (by, n) => `${by} · ${s(n, 'episode')}. Tap an episode to rename, merge or split it.`,
   dbFail: 'Could not open storage. If you are in private browsing, use a normal window.', added: n => `Added ${s(n, 'book')}.`,
-  redoTitle: n => `${s(n, 'book')} can be re-read`, news: 'Shows code with its lines and indentation intact', noOriginal: 'The original is not stored. Add the same file again to re-read it.', redoDone: n => n > 1 ? `Re-read ${n} books.` : 'Done re-reading.',
+  redoTitle: n => `${s(n, 'book')} can be re-read`, news: 'Quotations stay whole across pages', noOriginal: 'The original is not stored. Add the same file again to re-read it.', redoDone: n => n > 1 ? `Re-read ${n} books.` : 'Done re-reading.',
   redoBody: (n, edited, big) => `The text ${n > 1 ? `of ${n} books ` : ''}will be read again from the stored original. You do not need to add files again, and your place and read marks are kept.${edited ? ' Episodes you edited or split with AI will go back to automatic.' : ''}${big ? ' This takes a while for long books. Keep the app open until it finishes.' : ''}`,
   delBody: t => `"${t}" will be deleted from this device. This cannot be undone.`, resumeEp: n => `Continue EP.${n}`,
   about: n => `about ${n.toLocaleString()} characters`, epLen: 'Episode length', depth: d => `To level ${d}`, fromPage: p => ` · from p. ${p}`, cont: t => `${t} (continued)`,

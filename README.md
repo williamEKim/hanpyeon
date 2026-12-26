@@ -40,6 +40,7 @@ Safari로 위 주소를 열고 **공유 → 홈 화면에 추가**를 누릅니�
 |---|---|
 | `src/core/pdf.ts` | PDF 글자 조각을 문단으로 복원 |
 | `src/core/figures.ts` | 삽화와 표 찾기 |
+| `src/core/quote.ts` | 작은 글씨 인용문 찾기 |
 | `src/core/code.ts` | 코드 블록 찾기 (고정폭 글꼴, 상자, 줄 번호) |
 | `src/i18n/` | 화면 문구. `ko.ts`와 같은 모양의 파일을 추가하고 `index.ts`에 등록하면 언어가 늘어남 |
 | `src/core/notes.ts` | 주석 번호와 내용 연결 |

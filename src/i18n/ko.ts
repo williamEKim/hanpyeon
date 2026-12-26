@@ -7,7 +7,7 @@ export const ko = {
   total: (m: string): string => `다 읽는 데 약 ${m}`, bookSum: (n: number, c: string): string => `총 ${n}화 · ${c}`, cell: (n: number, p: number): string => `${n}화 · ${p}%`,
   splitDone: (n: number, by: string): string => `${n}화로 나눴습니다. (${by} 기준)`, editHelp: (by: string, n: number): string => `${by} 기준 · 총 ${n}화. 회차를 누르면 이름 변경, 합치기, 나누기를 할 수 있습니다.`,
   dbFail: '저장소를 열지 못했습니다. 사생활 보호 모드라면 일반 모드에서 열어 주세요.', added: (n: number): string => `${n}권을 추가했습니다.`,
-  redoTitle: (n: number): string => `책 ${n}권을 새로 읽을 수 있습니다`, news: '코드를 줄과 들여쓰기 그대로 보여줍니다', noOriginal: '저장된 원본이 없습니다. 같은 파일을 책 추가로 넣으면 다시 분석합니다.', redoDone: (n: number): string => `${n > 1 ? `${n}권을 ` : ''}다시 분석했습니다.`,
+  redoTitle: (n: number): string => `책 ${n}권을 새로 읽을 수 있습니다`, news: '인용문이 쪽을 넘어가도 끊기지 않습니다', noOriginal: '저장된 원본이 없습니다. 같은 파일을 책 추가로 넣으면 다시 분석합니다.', redoDone: (n: number): string => `${n > 1 ? `${n}권을 ` : ''}다시 분석했습니다.`,
   redoBody: (n: number, edited: boolean, big: boolean): string => `저장된 원본에서 ${n > 1 ? `${n}권의 ` : ''}본문을 다시 읽습니다. 책을 다시 넣을 필요는 없고, 읽던 위치와 읽은 회차는 옮겨집니다.${edited ? ' 직접 고치거나 AI로 나눈 회차 구성은 자동 분편으로 바뀝니다.' : ''}${big ? ' 쪽수가 많아 시간이 조금 걸립니다. 끝날 때까지 앱을 열어 두세요.' : ''}`,
   delBody: (t: string): string => `"${t}"을 이 기기에서 삭제합니다. 되돌릴 수 없습니다.`, resumeEp: (n: number): string => `EP.${n} 이어보기`,
   about: (n: number): string => `약 ${n.toLocaleString()}자`, epLen: '한 화 길이', depth: (d: number): string => `${d}단계까지`, fromPage: (p: number): string => ` · ${p}쪽부터`, cont: (t: string): string => `${t} (이어서)`,
