@@ -50,6 +50,8 @@ svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke
 /* 뷰어 */
 body.reading{background:var(--rb);color:var(--rc)}html:has(body.reading){background:var(--rb)}
 .rd-pg{max-width:760px;margin:auto;padding:calc(var(--st) + 84px) 0 calc(var(--sb) + 90px)}
+.ends{text-align:center;padding:56px 0 44px}
+details summary{min-height:44px;display:flex;align-items:center;gap:6px;font-size:14px;font-weight:600;color:var(--sub);cursor:pointer;list-style:none}details summary::-webkit-details-marker{display:none}details summary::after{content:'▾'}details[open] summary::after{content:'▴'}details .opts{margin:4px 0 0}
 .rh{text-align:center;padding:0 24px 40px}.rh span{font-size:13px;font-weight:700;opacity:.6}.rh h1{font-size:21px;line-height:1.45;margin-top:6px;letter-spacing:-.02em}
 .txtb{font-family:var(--rf);font-size:var(--rs);line-height:var(--rl);padding:0 var(--rp);text-align:var(--ra);word-break:normal;min-height:45vh}
 .txtb p{margin:0 0 var(--rg);text-indent:var(--ri)}.txtb h3{font-size:1.12em;line-height:1.5;margin:1.8em 0 1em}.txtb .break{text-align:center;text-indent:0;margin:1.6em 0;opacity:.6}.txtb .note{font-size:.8em;line-height:1.6;opacity:.62;text-indent:0;border-left:2px solid;padding-left:.9em}.txtb .toc{font-size:.9em;text-indent:0;margin-bottom:.3em;opacity:.8;text-align:left}

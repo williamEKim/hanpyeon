@@ -1,5 +1,5 @@
 // PDF의 그리기 명령에서 삽화와 표의 영역을 찾는다. 그림 자체는 저장하지 않고 위치만 기록한다.
-export interface Fig { x0: number; y0: number; x1: number; y1: number; k: 'fig' | 'tbl'; id?: string; grid?: boolean }
+export interface Fig { x0: number; y0: number; x1: number; y1: number; k: 'fig' | 'tbl'; id?: string; grid?: boolean; orn?: boolean }
 export interface Box { x0: number; y0: number; x1: number; y1: number }
 export interface Txt { x: number; y: number; w: number; z: number; s: string }
 type Mat = number[];
@@ -20,7 +20,7 @@ function group<T extends Box>(xs: T[], g: number): T[][] {
 }
 const bounds = (xs: Box[]): Box => xs.reduce((a, b) => join(a, b));
 
-export function findFigures(ops: { fnArray: number[]; argsArray: any[] }, OPS: Record<string, number>, view: Mat, w: number, h: number, texts: Txt[], turned: Box[] = [], frames: (Box & { style: string })[] = []): Fig[] {
+export function findFigures(ops: { fnArray: number[]; argsArray: any[] }, OPS: Record<string, number>, view: Mat, w: number, h: number, texts: Txt[], turned: Box[] = [], frames: (Box & { style: string })[] = [], orns: Box[] = []): Fig[] {
   const page: Box = { x0: 0, y0: 0, x1: w, y1: h }; let m = view, clip = page, pend = false, fill = '#000000', stack: [Mat, Box, string][] = [];
   const bands: (Box & { style: string })[] = [], images: Fig[] = [], paths: (Box & { hue: boolean })[] = [];
   const O = OPS, isImg = new Set([O.paintImageXObject, O.paintInlineImageXObject, O.paintImageMaskXObject, O.paintImageXObjectRepeat]);
@@ -83,6 +83,11 @@ export function findFigures(ops: { fnArray: number[]; argsArray: any[] }, OPS: R
     drawn.push({ ...b, k: 'fig' });
   }
   const all = [...out, ...tables, ...drawn].filter((a, i, A) => !A.some((b, j) => j !== i && b.x0 <= a.x0 + 2 && b.x1 >= a.x1 - 2 && b.y0 <= a.y0 + 2 && b.y1 >= a.y1 - 2 && (W(b) * H(b) > W(a) * H(a) || j < i)));
+  // 장면 사이의 작은 장식: 가운데에 홀로 놓이고 같은 높이에 글이 없다
+  if (lines.length) {
+    const L = Math.min(...lines.map(t => t.x)), R = Math.max(...lines.map(t => t.x + t.w)), mid = R - L > w * 0.4 ? (L + R) / 2 : w / 2;
+    for (const g of group([...images, ...paths], 6)) { const b = bounds(g); if (W(b) < 5 || W(b) > w * 0.4 || H(b) > h * 0.12 || W(b) < H(b) * 0.4 || Math.abs((b.x0 + b.x1) / 2 - mid) > w * 0.03 || all.some(a => near(a, b, 2)) || lines.some(t => t.y > b.y0 - 2 && t.y - t.z * 0.9 < b.y1 + 2)) continue; orns.push(b); }
+  }
   // 축 이름처럼 그림에 붙은 짧은 글자가 잘리지 않게 넓힌다. 그림 설명과 본문 줄은 건드리지 않는다
   const lone = rowsOf(lines), rowLen = (t: Txt) => lone.find(r => Math.abs(r.y - t.y) < t.z * 0.5)?.len ?? 0;
   return all.map(f => {
@@ -94,6 +99,11 @@ export function findFigures(ops: { fnArray: number[]; argsArray: any[] }, OPS: R
   });
 }
 /** 여러 쪽에 같은 자리로 반복되는 그림은 장식이나 로고다 */
+/** 같은 크기로 되풀이되는 가운데 그림은 장면을 나누는 장식이다 */
+export function markOrnaments(pages: Fig[][], ws: number[], hs: number[]) {
+  const c = new Map<string, Fig[]>(); pages.forEach((p, i) => p.forEach(f => { if (f.k === 'fig' && W(f) < ws[i] * 0.45 && H(f) < hs[i] * 0.16 && Math.abs((f.x0 + f.x1) / 2 - ws[i] / 2) < ws[i] * 0.05) { const k = `${Math.round(W(f))}x${Math.round(H(f))}`; (c.get(k) || c.set(k, []).get(k)!).push(f); } }));
+  for (const v of c.values()) if (v.length >= 3) v.forEach(f => f.orn = true);
+}
 export function dropRepeated(pages: Fig[][]): Fig[][] {
   const c = new Map<string, number>(), key = (f: Fig) => [f.k, ...[f.x0, f.y0, f.x1, f.y1].map(v => Math.round(v / 3))].join(); pages.flat().forEach(f => c.set(key(f), (c.get(key(f)) || 0) + 1));
   const lim = Math.max(4, pages.length * 0.03); return pages.map(p => p.filter(f => f.k === 'tbl' || c.get(key(f))! < lim));

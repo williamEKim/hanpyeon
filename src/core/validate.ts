@@ -16,6 +16,7 @@ export function cleanBlocks(v: unknown): Block[] | null {
     const b: Block = { t: x.t, s: x.s }; if (isInt(x.pg)) b.pg = x.pg; if (isInt(x.lv)) b.lv = x.lv; if (typeof x.z === 'number') b.z = x.z;
     const r: Ref[] = arr(x.r).filter(q => q && isInt(q.a) && q.a <= x.s.length && typeof q.l === 'string' && q.l && q.l.length <= 12).map(q => ({ a: q.a, l: q.l, ...(isInt(q.n) && isInt(q.m) && q.n < q.m && q.m <= v.length && q.m - q.n <= 12 ? { n: q.n, m: q.m } : {}) })); if (r.length) b.r = r;
     const c = arr(x.c).filter(q => Array.isArray(q) && isInt(q[0]) && isInt(q[1]) && q[0] < q[1] && q[1] <= x.s.length).map(q => [q[0], q[1]] as [number, number]).filter((q, i, a) => !i || q[0] >= a[i - 1][1]); if (c.length) b.c = c;
+    if (x.sc === 1 || x.sc === 2 || x.sc === 3) b.sc = x.sc;
     if (x.t === 'img') {
       b.k = x.k === 'tbl' ? 'tbl' : 'fig'; if (num(x.ar) > 0) b.ar = Math.min(50, Math.max(0.02, x.ar)); if (typeof x.src === 'string' && x.src.length < 500) b.src = x.src;
       const q = arr(x.box); if (q.length === 4 && q.every(n => typeof n === 'number' && n >= 0 && n <= 1) && q[2] > q[0] && q[3] > q[1]) b.box = q as [number, number, number, number]; if (!b.src && !(b.box && b.pg !== undefined)) return null;
@@ -35,7 +36,7 @@ export function cleanBook(v: any, blocks: Block[]): Book | null {
   return {
     id: v.id, title: str(v.title) || T.untitled, author: str(v.author), kind: /^(pdf|epub|docx|txt)$/.test(v.kind) ? v.kind : 'txt', pages: isInt(v.pages) ? v.pages : 0, chars: num(v.chars), added: num(v.added, Date.now()), opened: num(v.opened),
     ...(typeof v.cover === 'string' && /^data:image\/(jpeg|png|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$/.test(v.cover) ? { cover: v.cover } : {}),
-    outline, plan: { method, used, target: Math.min(15000, Math.max(1500, num(p.target, 5000))), depth: isInt(p.depth) ? p.depth : 0, episodes },
+    outline, plan: { method, used, target: Math.min(36000, Math.max(1500, num(p.target, 5000))), depth: isInt(p.depth) ? p.depth : 0, episodes, ...(p.rev === 2 ? { rev: 2 } : {}) },
     ...(isInt(v.ver) ? { ver: v.ver } : {}), ...(v.lang === 'ko' || v.lang === 'en' ? { lang: v.lang } : {}),
     pos: v.pos && isInt(v.pos.b) && v.pos.b < n ? { b: v.pos.b, f: Math.min(1, num(v.pos.f)) } : null,
     read: arr(v.read).filter(r => Array.isArray(r) && isInt(r[0]) && isInt(r[1]) && r[0] < r[1] && r[1] <= n).map(r => [r[0], r[1]]), warnings: arr(v.warnings).filter(w => typeof w === 'string').map(w => str(w)), file: false,

@@ -24,13 +24,18 @@ function unmark(b: Block) {
   for (const ch of b.s) { if (ch === OPEN) { from = o.length; cuts.push(i); } else if (ch === SHUT) { if (from >= 0 && o.slice(from).trim()) { const t = o.slice(from); c.push([from + t.length - t.trimStart().length, from + t.trimEnd().length]); } from = -1; cuts.push(i); } else o += ch; i += ch.length; }
   for (const r of b.r || []) r.a -= cuts.filter(q => q < r.a).length * 2; b.s = o; if (c.length && b.t !== 'h') b.c = c;
 }
+/** 빈 줄로 나뉜 장면을 표시한다. 문단마다 빈 줄을 넣은 책에서는 뜻이 없으므로 드물 때만 쓴다. 여러 번 되풀이되는 그림은 장식으로 본다 */
+export function markScenes(blocks: Block[], blank: Set<Block>) {
+  const n = blocks.filter(b => b.t === 'p').length, ok = [...blank].filter(b => b.t === 'p' || b.t === 'quote'); if (ok.length <= Math.max(3, n * 0.12)) ok.forEach(b => b.sc = 2);
+  const c = new Map<string, Block[]>(); for (const b of blocks) if (b.t === 'img' && b.src) (c.get(b.src) || c.set(b.src, []).get(b.src)!).push(b); for (const v of c.values()) if (v.length >= 3) v.forEach(b => b.sc = 3);
+}
 /** HTML에서 글자만 꺼낸다. 스크립트·스타일·링크 동작은 가져오지 않는다. */
-export function walkHtml(root: Element, blocks: Block[], ids?: Map<string, number>, prefix = '', picture?: (src: string) => { src: string; ar?: number } | null) {
+export function walkHtml(root: Element, blocks: Block[], ids?: Map<string, number>, prefix = '', picture?: (src: string) => { src: string; ar?: number } | null, blank: Set<Block> = new Set()) {
   let buf = '', kind: Element | null = null; const marks: Ref[] = [];
   // 주석 번호는 글 사이에 표식으로 넣어 두고, 공백 정리가 끝난 뒤 위치로 바꾼다
   const M = /\u{f0000}(\d+)\u{f0001}/u;
   const push = (b: Block) => { let m; while ((m = b.s.match(M))) { const a = b.s.slice(0, m.index!).trimEnd().length; b.s = b.s.slice(0, a) + (a < m.index! ? ' ' : '') + b.s.slice(m.index! + m[0].length); const { k, ...q } = marks[+m[1]]; (b.r ||= []).push(k ? { ...q, a, k } : { ...q, a }); } if (/[\u{f0002}\u{f0003}]/u.test(b.s)) unmark(b); b.s = b.s.trimEnd(); if (b.s) blocks.push(b); };
-  let pics: Block[] = []; const settle = () => { if (pics.length) { blocks.push(...pics); pics = []; } };
+  let gap = false; let pics: Block[] = []; const settle = () => { if (pics.length) { blocks.push(...pics); pics = []; } };
   const role = (e: Element) => `${e.getAttribute('epub:type') || ''} ${e.getAttribute('role') || ''}`;
   const flush = () => {
     for (const part of buf.split('\n')) {
@@ -69,7 +74,7 @@ export function walkHtml(root: Element, blocks: Block[], ids?: Map<string, numbe
     if (tag === 'BR') { buf += '\n'; return; } if (tag === 'HR') { blocks.push({ t: 'break', s: '* * *' }); return; }
     if (tag === 'TD' || tag === 'TH') buf += ' ';
     const from = blocks.length, mark = /^(CODE|KBD|SAMP|TT)$/.test(tag) && !e.querySelector('p,div,br'); if (mark) buf += OPEN; e.childNodes.forEach(go); if (mark) buf += SHUT;
-    if (isB) { flush(); kind = e.parentElement; }
+    if (isB) { const empty = /^(P|DIV)$/.test(tag) && blocks.length === from && !buf.trim() && !e.querySelector('img,svg,image,hr,p,div'); flush(); if (empty) gap = true; else if (gap && blocks.length > from) { blank.add(blocks[from]); gap = false; } kind = e.parentElement; }
     if (/(foot|end|rear)notes?\b/.test(role(e)) || /^(foot|end)note-\d+$/.test(id || '')) for (let i = from; i < blocks.length; i++) if (blocks[i].t === 'p') blocks[i].t = 'note';
   };
   go(root); flush();
@@ -84,11 +89,11 @@ export function importEpub(buf: Uint8Array, fallback: string): Doc {
   const opfPath = all(xml(txt('META-INF/container.xml')), 'rootfile')[0]?.getAttribute('full-path'); if (!opfPath) throw new Error('EPUB');
   const opf = xml(txt(opfPath)), items = new Map(all(opf, 'item').map(i => [i.getAttribute('id')!, { path: join(opfPath, i.getAttribute('href') || ''), type: i.getAttribute('media-type') || '', prop: i.getAttribute('properties') || '' }]));
   const cid = all(opf, 'meta').find(m => m.getAttribute('name') === 'cover')?.getAttribute('content'), cv = [...items.values()].find(i => i.prop.includes('cover-image')) || (cid ? items.get(cid) : undefined), coverPath = cv?.path;
-  const blocks: Block[] = [], ids = new Map<string, number>(), starts = new Map<string, number>();
+  const blank = new Set<Block>(), blocks: Block[] = [], ids = new Map<string, number>(), starts = new Map<string, number>();
   for (const r of all(opf, 'itemref')) {
     const it = items.get(r.getAttribute('idref') || ''); if (!it || !z[it.path] || it.prop.includes('nav')) continue;
     starts.set(it.path, blocks.length); const d = new DOMParser().parseFromString(txt(it.path).replace(/<(title|script|style)([^>]*)\/>/gi, ''), 'text/html');
-    walkHtml(d.body, blocks, ids, it.path, s => { const p = join(it.path, s.split('#')[0]); return p === coverPath ? null : usable(z, p); });
+    walkHtml(d.body, blocks, ids, it.path, s => { const p = join(it.path, s.split('#')[0]); return p === coverPath ? null : usable(z, p); }, blank);
   }
   linkNotes(blocks, r => (r.k ? ids.get(r.k) ?? null : null));
   const outline: Mark[] = [], put = (base: string, href: string | null, title: string, lv: number) => {
@@ -104,7 +109,7 @@ export function importEpub(buf: Uint8Array, fallback: string): Doc {
     let lv = 1; for (let p = n.parentElement; p; p = p.parentElement) if (p.localName === 'navPoint') lv++;
     put(ncx.path, all(n, 'content')[0]?.getAttribute('src'), all(n, 'text')[0]?.textContent || '', lv);
   }
-  outline.sort((a, b) => a.b - b.b);
+  markScenes(blocks, blank); outline.sort((a, b) => a.b - b.b);
   const cover = cv && z[cv.path] && /^image\/(jpeg|png|webp|gif)$/.test(cv.type) ? `data:${cv.type};base64,${b64(z[cv.path])}` : undefined;
   if (!blocks.length) throw new Error('EMPTY');
   return { title: all(opf, 'title')[0]?.textContent?.trim() || fallback, author: all(opf, 'creator').map(c => c.textContent).join(', '), blocks, outline, pages: 0, warnings: [], cover };
@@ -113,13 +118,15 @@ export async function importDocx(buf: ArrayBuffer, fallback: string): Promise<Do
   // mammoth은 그림을 본문 순서대로 넘기므로, 문서 안의 그림 참조 순서와 짝짓는다
   let n = 0; const z = unzipSync(new Uint8Array(buf), { filter: f => /^word\/(document\.xml|_rels\/document\.xml\.rels|media\/)/.test(f.name) }), xmlOf = (p: string) => z[p] ? strFromU8(z[p]) : '';
   const rels = new Map([...xmlOf('word/_rels/document.xml.rels').matchAll(/<Relationship\b[^>]*>/g)].map(m => [m[0].match(/\bId="([^"]*)"/)?.[1] || '', m[0].match(/\bTarget="([^"]*)"/)?.[1] || ''])), order = [...xmlOf('word/document.xml').matchAll(/<a:blip\b[^>]*r:embed="([^"]+)"|<v:imagedata\b[^>]*r:id="([^"]+)"/g)].map(m => join('word/x', rels.get(m[1] || m[2]) || ''));
-  const mammoth: any = await import('mammoth/mammoth.browser.js'); const { value } = await (mammoth.default || mammoth).convertToHtml({ arrayBuffer: buf }, { styleMap: ['HTML Preformatted', 'HTML 미리 서식이 지정됨', '미리 서식이 지정된 HTML', 'Code', 'Source Code', 'Code Block', '코드'].map(n => `p[style-name='${n}'] => pre:separator('\n')`), convertImage: (mammoth.default || mammoth).images.imgElement(async () => ({ src: `pic${n++}` })) });
-  const blocks: Block[] = [], ids = new Map<string, number>(); walkHtml(new DOMParser().parseFromString(value, 'text/html').body, blocks, ids, '', s => n === order.length && order[+s.slice(3)] ? usable(z, order[+s.slice(3)]) : null); linkNotes(blocks, r => (r.k ? ids.get(r.k) ?? null : null));
+  const mammoth: any = await import('mammoth/mammoth.browser.js'); const { value } = await (mammoth.default || mammoth).convertToHtml({ arrayBuffer: buf }, { ignoreEmptyParagraphs: false, styleMap: ['HTML Preformatted', 'HTML 미리 서식이 지정됨', '미리 서식이 지정된 HTML', 'Code', 'Source Code', 'Code Block', '코드'].map(n => `p[style-name='${n}'] => pre:separator('\n')`), convertImage: (mammoth.default || mammoth).images.imgElement(async () => ({ src: `pic${n++}` })) });
+  const blocks: Block[] = [], ids = new Map<string, number>(), blank = new Set<Block>(); walkHtml(new DOMParser().parseFromString(value, 'text/html').body, blocks, ids, '', s => n === order.length && order[+s.slice(3)] ? usable(z, order[+s.slice(3)]) : null, blank); markScenes(blocks, blank); linkNotes(blocks, r => (r.k ? ids.get(r.k) ?? null : null));
   if (!blocks.length) throw new Error('EMPTY');
   return { title: fallback, author: '', blocks, outline: [], pages: 0, warnings: [] };
 }
 export function importText(buf: ArrayBuffer, fallback: string): Doc {
   let s: string; try { s = new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch { s = new TextDecoder('euc-kr').decode(buf); }
-  const blocks: Block[] = s.split(/\r?\n/).map(x => x.trim()).filter(Boolean).map(x => isBreak(x) ? { t: 'break', s: x } : headingLevel(x) ? { t: 'h', s: x, lv: headingLevel(x) } : { t: 'p', s: x });
+  const blocks: Block[] = [], runs = new Map<Block, number>(); let gap = 0;
+  for (const x of s.split(/\r?\n/).map(x => x.trim())) { if (!x) { gap++; continue; } const b: Block = isBreak(x) ? { t: 'break', s: x } : headingLevel(x) ? { t: 'h', s: x, lv: headingLevel(x) } : { t: 'p', s: x }; if (blocks.length && b.t === 'p' && blocks.at(-1)!.t === 'p') runs.set(b, gap); gap = 0; blocks.push(b); }
+  const v = [...runs.values()].sort((a, b) => a - b), mid = v[v.length >> 1] || 0; markScenes(blocks, new Set([...runs].filter(([, k]) => k > mid).map(([b]) => b)));
   if (!blocks.length) throw new Error('EMPTY'); return { title: fallback, author: '', blocks, outline: [], pages: 0, warnings: [] };
 }

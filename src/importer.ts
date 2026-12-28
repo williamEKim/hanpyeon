@@ -1,8 +1,8 @@
 import { ANALYZER, type Doc } from './core/types.ts';
 import { T } from './i18n/index.ts';
-import { makePlan } from './core/split.ts';
+import { makePlan, movePlan, unit } from './core/split.ts';
 import { addBook, books, getFile, getText, type Book } from './db.ts';
-import { mapper } from './core/remap.ts';
+import { mapper, starter } from './core/remap.ts';
 const base = new URL('./pdfjs/', document.baseURI).href;
 export async function openPdf(buf: ArrayBuffer, password?: string) {
   const p: any = await import('pdfjs-dist/legacy/build/pdf.min.mjs'); p.GlobalWorkerOptions.workerSrc = base + 'pdf.worker.js';
@@ -39,14 +39,17 @@ async function parse(buf: ArrayBuffer, name: string, ext: string, say: Say, cove
     throw new Error(ext === 'doc' ? T.eDoc : T.eType);
   } catch (e: any) { throw new Error(err(e.message) || err(e.name) || e.message || T.eRead); }
 }
+/** 예전 기본값(5,000자)으로 나눈 영어 책은 영어에 맞는 길이로 바꾼다 */
+export const retarget = (t: number, lang?: string) => t === 5000 ? 5000 * unit(lang) : t;
 export const outdated = (b: Book) => (b.ver || 1) < ANALYZER && b.kind !== 'txt';
 /** 저장해 둔 원본으로 본문을 다시 뽑고, 읽던 위치와 읽은 회차를 새 본문으로 옮긴다 */
-export async function reanalyze(b: Book, say: Say, given?: ArrayBuffer): Promise<Book> {
+export async function reanalyze(b: Book, say: Say, given?: ArrayBuffer, resplit = false): Promise<Book> {
   const buf = given || await getFile(b.id), old = await getText(b.id); if (!buf || !old) throw new Error('NOFILE');
   const { doc, pdf } = await parse(buf, b.title, b.kind, say, false); say(T.moving, 1);
-  const map = mapper(old, doc.blocks), n = doc.blocks.length, end = (i: number) => i >= old.length ? n : map(i, 0).b;
-  const plan = makePlan(doc, /manual|llm/.test(b.plan.method) || /manual|llm/.test(b.plan.used) ? 'auto' : b.plan.method, b.plan.target, b.plan.depth);
-  const next: Book = { ...b, pages: doc.pages, outline: doc.outline, plan, chars: plan.episodes.reduce((a, e) => a + e.chars, 0), warnings: doc.warnings, pos: b.pos && map(b.pos.b, b.pos.f), read: b.read.map(([s, e]) => [end(s), end(e)] as [number, number]).filter(([s, e]) => e > s), file: pdf, ver: ANALYZER, lang: langOf(doc) };
+  const map = mapper(old, doc.blocks), end = starter(old, doc.blocks, map), lang = langOf(doc), edited = /manual|llm/.test(b.plan.method) || /manual|llm/.test(b.plan.used);
+  // 회차 구성은 사용자가 고른 경우에만 새로 나눈다. 직접 고친 구성은 항상 그대로 옮긴다
+  const plan = resplit && !edited ? makePlan(doc, b.plan.method, retarget(b.plan.target, lang), b.plan.depth) : movePlan(b.plan, doc.blocks, end);
+  const next: Book = { ...b, pages: doc.pages, outline: doc.outline, plan, chars: plan.episodes.reduce((a, e) => a + e.chars, 0), warnings: doc.warnings, pos: b.pos && map(b.pos.b, b.pos.f), read: b.read.map(([s, e]) => [end(s), end(e)] as [number, number]).filter(([s, e]) => e > s), file: pdf, ver: ANALYZER, lang };
   await addBook(next, doc.blocks, given); return next;
 }
 export async function importFile(file: File, target: number, say: Say): Promise<{ book: Book; dup: boolean; redone?: boolean }> {
@@ -54,7 +57,7 @@ export async function importFile(file: File, target: number, say: Say): Promise<
   say(T.readingFile); const buf = await file.arrayBuffer();
   const id = [...new Uint8Array(await crypto.subtle.digest('SHA-256', buf))].slice(0, 12).map(x => x.toString(16).padStart(2, '0')).join('');
   const old = (await books()).find(b => b.id === id); if (old) return outdated(old) ? { book: await reanalyze(old, say, buf), dup: true, redone: true } : { book: old, dup: true };
-  const { doc, pdf } = await parse(buf, name, ext, say); say(T.splitting, 1); const plan = makePlan(doc, 'auto', target);
-  const book: Book = { id, title: doc.title, author: doc.author, cover: doc.cover, kind: pdf ? 'pdf' : ext, pages: doc.pages, chars: plan.episodes.reduce((a, e) => a + e.chars, 0), added: Date.now(), opened: 0, outline: doc.outline, plan, pos: null, read: [], warnings: doc.warnings, file: pdf, ver: ANALYZER, lang: langOf(doc) };
+  const { doc, pdf } = await parse(buf, name, ext, say); say(T.splitting, 1); const lang = langOf(doc), plan = makePlan(doc, 'auto', target * unit(lang));
+  const book: Book = { id, title: doc.title, author: doc.author, cover: doc.cover, kind: pdf ? 'pdf' : ext, pages: doc.pages, chars: plan.episodes.reduce((a, e) => a + e.chars, 0), added: Date.now(), opened: 0, outline: doc.outline, plan, pos: null, read: [], warnings: doc.warnings, file: pdf, ver: ANALYZER, lang };
   await addBook(book, doc.blocks, buf); return { book, dup: false }; // 원본을 남겨 두면 나중에 다시 넣지 않고도 다시 분석할 수 있다
 }

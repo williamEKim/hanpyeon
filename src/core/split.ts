@@ -23,27 +23,32 @@ function pickDepth(blocks: Block[], marks: Mark[], target: number): number {
   }
   return ok;
 }
-/** 긴 구간을 목표 길이에 가깝게, 장면 전환·소제목·문단 경계에서 자른다. */
-function chop(bs: Block[], s: number, e: number, target: number): number[] {
-  const total = count(bs, s, e), n = Math.round(total / target); if (n < 2) return [s];
-  const step = total / n, cuts = [s]; const pos: number[] = []; let a = 0;
-  for (let i = s; i < e; i++) { pos.push(a); a += len(bs[i]); }
-  for (let k = 1; k < n; k++) {
-    const want = step * k; let best = -1, bs0 = Infinity;
-    for (let i = s + 1; i < e; i++) {
-      if (i <= cuts.at(-1)! + 1) continue;
-      const d = Math.abs(pos[i - s] - want); if (d > step * 0.45) continue;
-      const p = bs[i - 1], c = bs[i];
-      let cost = d;
-      if (p.t === 'break') cost -= step * 0.3; else if (c.t === 'h') cost -= step * 0.35;
-      if (p.t === 'h' || c.t === 'note' || c.t === 'break' || c.t === 'img') cost += step; else if (p.t === 'quote') cost += step * 0.5; else if (c.t === 'code' || p.t === 'code') cost += step * 0.1;
-      if (/^["“「『]/.test(c.s) && /["”」』]$/.test(p.s)) cost += step * 0.08; // 대화 한가운데는 피한다
-      if (cost < bs0) { bs0 = cost; best = i; }
-    }
-    if (best > 0) cuts.push(best);
-  }
-  return cuts;
+const CUE = /^["“]?(다음\s?날|이튿날|며칠|몇\s?(시간|달|년|주|분)|그날\s?(밤|저녁|아침|오후|새벽)|그로부터|얼마\s?(뒤|후|지나지)|한편[,\s]|잠시\s?(뒤|후)|(한|두|세|네|다섯|\d+)\s?(시간|달|년|주|주일|일|분)\s?(뒤|후|이 지)|The (next|following) (day|morning|night|evening|week|month|year)|That (night|evening|morning|afternoon)|(A few|Several|Some|Two|Three|Four|Five|Six|\d+) (minutes|hours|days|weeks|months|years) (later|passed)|(An hour|A week|A month|A year) later|Later that|Meanwhile|At (dawn|dusk|noon|midnight)\b)/;
+const LINK = /^(그러나|하지만|그런데|그래서|그리고|그러자|그러니|따라서|즉[,\s]|또한|But|And|So|Then|Because|However|Therefore|Thus|Still|Yet)[\s,]/, CLOSED = /[.!?。…]["”’'」』)\]]*$/, TALK = /^["“「『]/;
+/** 블록 i 앞에서 끊을 때의 어색함. 0이면 책이 스스로 나눈 자리다 */
+export function cutCost(bs: Block[], i: number): number {
+  const p = bs[i - 1], c = bs[i]; if (!p) return 0;
+  if (p.t === 'h' || c.t === 'note' || c.t === 'break') return 5;
+  if (p.t === 'break' || c.t === 'h') return 0;
+  if (c.sc) return [0, 0.45, 0.1, 0][c.sc] ?? 0;
+  if (p.t === 'quote') return 2; if (c.t === 'img') return 1.6;
+  let v = 0.8; if (c.t === 'code' || p.t === 'code') v += 0.3;
+  if (p.t === 'p' && !CLOSED.test(p.s)) v += 0.8;
+  if (TALK.test(c.s)) v += /["”」』]$/.test(p.s) ? 0.5 : 0.2; else if (LINK.test(c.s)) v += 0.3; else if (CUE.test(c.s)) v -= 0.4;
+  return v;
 }
+/** 긴 구간을 나눈다. 길이가 목표에서 벗어난 정도와 끊는 자리의 어색함을 더한 값이 가장 작은 조합을 고른다. 끊을 곳이 마땅치 않으면 길게 둔다 */
+function chop(bs: Block[], s: number, e: number, target: number): number[] {
+  const n = e - s, pos = [0]; for (let i = s; i < e; i++) pos.push(pos.at(-1)! + len(bs[i])); if (pos[n] < target * 1.2) return [s];
+  const best = new Array<number>(n + 1).fill(Infinity), from = new Array<number>(n + 1).fill(0); best[0] = 0;
+  for (let i = 0; i < n; i++) for (let j = i + 1; j <= n; j++) {
+    const r = (pos[j] - pos[i]) / target; if (r > 3.2 && j > i + 1) break;
+    const v = best[i] + 2 * Math.log(Math.max(r, 0.02)) ** 2 + (j < n ? cutCost(bs, s + j) : 0); if (v < best[j]) { best[j] = v; from[j] = i; }
+  }
+  const cuts: number[] = []; for (let j = n; j > 0; j = from[j]) cuts.unshift(s + from[j]); return cuts;
+}
+/** 영어는 같은 시간에 읽는 글자 수가 많으므로 회차 길이도 그만큼 늘린다 */
+export const unit = (lang?: string) => lang === 'en' ? 2.4 : 1;
 export function build(blocks: Block[], marks: Mark[], target: number): Episode[] {
   const n = blocks.length; if (!n) return [];
   let secs = tidy(marks, n).map(m => ({ s: m.b, title: m.title, front: false, lv: m.lv }));
@@ -78,9 +83,14 @@ export function makePlan(doc: Pick<Doc, 'blocks' | 'outline'>, method: Method, t
   }
   let marks = used === 'outline' ? doc.outline : used === 'headings' ? heads : used === 'llm' ? llm || [] : [];
   if (used !== 'llm' && marks.length) { const d = depth || pickDepth(blocks, marks, target); marks = marks.filter(m => m.lv <= d); }
-  return { method, used, target, depth, episodes: build(blocks, marks, target) };
+  return { method, used, target, depth, episodes: build(blocks, marks, target), rev: 2 };
 }
 
+/** 본문을 다시 읽은 뒤에도 지금 회차 구성을 그대로 옮긴다 */
+export function movePlan(p: Plan, bs: Block[], at: (i: number) => number): Plan {
+  const eps: Episode[] = []; for (const [k, e] of p.episodes.entries()) { const start = k ? at(e.start) : 0; if (start < bs.length && (!k || start > eps.at(-1)!.start)) eps.push({ ...e, start }); }
+  return { ...p, episodes: eps.map((e, i) => { const end = eps[i + 1]?.start ?? bs.length; return { ...e, end, chars: count(bs, e.start, end) }; }) };
+}
 /* ---- 직접 편집: 항상 전체를 빈틈없이 덮는다 ---- */
 const fix = (p: Plan, bs: Block[], eps: Episode[]): Plan => ({ ...p, method: 'manual', used: 'manual', episodes: eps.map((e, i) => { const start = i ? e.start : 0, end = eps[i + 1]?.start ?? bs.length; return { ...e, start, end, chars: count(bs, start, end) }; }) });
 export const mergeUp = (p: Plan, bs: Block[], i: number) => i < 1 ? p : fix(p, bs, p.episodes.filter((_, k) => k !== i));

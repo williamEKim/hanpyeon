@@ -1,7 +1,7 @@
 import type { Block, Doc, Mark, Ref } from './types.ts';
 import { bare, LABEL, linkNotes } from './notes.ts';
 import { learn } from './wrap.ts';
-import { dropRepeated, findFigures, type Box, type Fig } from './figures.ts';
+import { dropRepeated, findFigures, markOrnaments, type Box, type Fig } from './figures.ts';
 import { findQuotes, type QLine, type Quote } from './quote.ts';
 import { codeFrames, codey, findCode, monoFonts, monoShare, type Frame } from './code.ts';
 import { headingLevel, isBreak, isTocTitle, norm, TOC_LINE } from './headings.ts';
@@ -149,7 +149,8 @@ export function stripFurniture(pages: Line[][], heights: number[], mono: Map<str
         if (/^[-–—]\s*\d{1,4}\s*[-–—]$/.test(l.s) || /^[ivxl]{1,6}$/.test(l.s)) return true;
         if (offset !== null && l.s.length < 70 && new RegExp(`^${i + offset}\\s+\\D|\\D\\s+${i + offset}$`).test(l.s)) return true; // "2.1 설치 25"처럼 쪽번호가 붙은 머리말
         const ys = count.get(key(l, i))!;
-        return ys.filter(y => Math.abs(y - l.y) < heights[i] * 0.012).length >= 3;
+        const talk = /^["“”「『‘']/.test(l.s) || END.test(l.s) || TALK.test(l.s); // 쪽 끝에 우연히 여러 번 걸린 짧은 대사나 문장은 지우지 않는다
+        return ys.filter(y => Math.abs(y - l.y) < heights[i] * 0.012).length >= (talk ? Math.max(6, pages.length * 0.1) : 3);
       }));
       for (const l of edge(p, i)) if (l.s.length < 70 && [...drop].some(d => d !== l && Math.abs(d.y - l.y) < 3)) drop.add(l);
       return p.filter(l => !drop.has(l));
@@ -161,7 +162,7 @@ const PARTICLE = /^(은|는|이|가|을|를|에|의|로|도|와|과|만|고|며|
 
 export interface Assembled { blocks: Block[]; lineBlock: Map<Line, number>; offset: number | null }
 
-export function assemble(raw: Line[][], heights: number[], figs: Fig[][] = [], widths: number[] = [], mono: Map<string, number> = new Map(), boxes: Frame[][] = []): Assembled {
+export function assemble(raw: Line[][], heights: number[], figs: Fig[][] = [], widths: number[] = [], mono: Map<string, number> = new Map(), boxes: Frame[][] = [], orns: Box[][] = []): Assembled {
   const { pages, offset } = stripFurniture(raw, heights, mono);
   // 그림마다 '이 줄 앞'이라는 자리를 정한다. 같은 단에서 그림 아래에 처음 나오는 줄이다
   const before = new Map<Line, { f: Fig; pg: number }[]>(); let wait: { f: Fig; pg: number }[] = [];
@@ -170,7 +171,10 @@ export function assemble(raw: Line[][], heights: number[], figs: Fig[][] = [], w
     if (p.length && wait.length) { wait.forEach(x => put(p[0], x)); wait = []; }
     for (const f of fs) { const over = (l: Line) => l.col === 0 || Math.min(l.r, f.x1) - Math.max(l.x, f.x0) > 0, at = p.find(l => l.y - l.z * 0.5 > f.y1 - 3 && over(l)) ; at ? put(at, { f, pg: i }) : wait.push({ f, pg: i }); }
   });
-  const pic = ({ f, pg }: { f: Fig; pg: number }): { b: Block; ls: Line[] } => { const w = widths[pg], h = heights[pg], r = (v: number) => Math.round(v * 1e4) / 1e4; return { b: { t: 'img', s: '', pg, k: f.k, box: [r(f.x0 / w), r(f.y0 / h), r(f.x1 / w), r(f.y1 / h)], ar: Math.round((f.x1 - f.x0) / (f.y1 - f.y0) * 100) / 100 }, ls: [] }; };
+  // 장식 그림 바로 아래에 오는 줄. 매 쪽 같은 높이에 있으면 쪽 꾸밈이다
+  const scene = new Set<Line>(), oy = new Map<number, number>(), okey = (b: Box) => Math.round(b.y0 / 4); orns.flat().forEach(b => oy.set(okey(b), (oy.get(okey(b)) || 0) + 1));
+  if (orns.flat().length <= pages.length * 1.5) { let carry = false; pages.forEach((p, i) => { if (p.length && carry) { scene.add(p[0]); carry = false; } for (const o of orns[i] || []) { if (oy.get(okey(o))! >= Math.max(4, pages.length * 0.03)) continue; const at = p.find(l => l.y - l.z * 0.5 > o.y1 - 3); at ? scene.add(at) : carry = true; } }); }
+  const pic = ({ f, pg }: { f: Fig; pg: number }): { b: Block; ls: Line[] } => { const w = widths[pg], h = heights[pg], r = (v: number) => Math.round(v * 1e4) / 1e4; return { b: { t: 'img', s: '', pg, k: f.k, box: [r(f.x0 / w), r(f.y0 / h), r(f.x1 / w), r(f.y1 / h)], ar: Math.round((f.x1 - f.x0) / (f.y1 - f.y0) * 100) / 100, ...(f.orn ? { sc: 3 } : {}) }, ls: [] }; };
   const lines = pages.flat();
   const sizes = new Map<number, number>();
   for (const l of lines) sizes.set(l.z, (sizes.get(l.z) || 0) + l.s.length);
@@ -286,6 +290,13 @@ export function assemble(raw: Line[][], heights: number[], figs: Fig[][] = [], w
   const entryNo = (l: Line) => { const m = l.lead && !l.s.startsWith(l.lead) ? [0, bare(l.lead)] : l.s.match(l.key ? /^[\[(]?(\d{1,4})[)\]]?\s*\S/ : /^[\[(]?(\d{1,4})[)\]]\s*\S/); return m && /^\d+$/.test(String(m[1])) ? +m[1] : 0; };
   const tokenW = (s: string) => { let w = 0; for (const ch of s.split(' ')[0]) w += CJK.test(ch) ? 0.95 : 0.5; return w; };
   let headLv = 0;
+  // 문단 사이의 간격을 모아 두었다가, 이 책의 보통 간격보다 눈에 띄게 넓은 곳만 장면 전환으로 본다
+  const gaps: { b: Block; dy: number }[] = [], ends: Block[] = [], noted = new Set([...notes].map(l => l.pg)), full = pages.filter(p => p.length > 8), foot = pct(full.map(p => p.at(-1)!.y), 0.7), roof = pct(full.map(p => p[0].y), 0.4); let paras = 0;
+  const space = (l: Line, b: Block, clear: boolean) => {
+    paras++; if (/^([•·▪●■◆○◇□▶▷※*]|[-–]\s|\d{1,3}[.)]\s|[①-⑳])/.test(b.s) || !prev || !clear || !END.test(prev.s)) return;
+    if (prev.pg === l.pg && prev.col === l.col) { if (b.t === 'quote' ? l.y - prev.y > lead * 2.6 : !quotes.has(prev)) gaps.push({ b, dy: l.y - prev.y }); }
+    else if (l.pg === prev.pg + 1 && !l.col && !prev.col && !quotes.has(prev)) { if (full.length > 5 && l.y > roof + lead * 1.6 && l.y < roof + lead * 6) gaps.push({ b, dy: l.y - roof + lead }); else if (full.length > 5 && prev.y < foot - lead * 3 && !noted.has(prev.pg) && !figs[l.pg]?.length && !figs[prev.pg]?.length) ends.push(b); }
+  };
   for (let i = 0; i < lines.length; i++) {
     const l = lines[i], pics = before.get(l); let gapped = false;
     if (pics) { gapped = !!cur && (cur.b.t === 'p' || cur.b.t === 'quote') && !!prev && !END.test(prev.s); for (const x of pics) cur ? hold.push(pic(x)) : emit(pic(x)); }
@@ -296,6 +307,7 @@ export function assemble(raw: Line[][], heights: number[], figs: Fig[][] = [], w
       if (cur && (cur.b.t === 'p' || cur.b.t === 'quote') && prev && (prev.pg !== l.pg || prev.col !== l.col) && !END.test(prev.s) && !/[:：]$/.test(prev.s)) { hold.push(x); continue; } // 문장 중간에 끼어든 코드
       close(); emit(x); prev = null; continue;
     }
+    if (scene.has(l) && !notes.has(l) && !head(i) && !pics && blocks.length && cur?.b.t !== 'h' && (!prev || END.test(prev.s))) { close(); if (!/^(break|h|toc)$/.test(blocks.at(-1)!.t)) emit({ b: { t: 'break', s: '* * *', pg: l.pg }, ls: [] }); prev = null; }
     if (notes.has(l)) {
       const p: Line | undefined = note?.ls.at(-1);
       if (note && p && p.pg === l.pg && p.col === l.col && l.y - p.y < lead * 1.3 && !l.lead && !/^([\[(]?\d{1,3}[)\].\s]|[*†‡])/.test(l.s) && !(+(l.s.match(/^\d{1,3}/)?.[0] || 0) === noteNo + 1 && noteNo)) add(note, p, l);
@@ -322,10 +334,12 @@ export function assemble(raw: Line[][], heights: number[], figs: Fig[][] = [], w
       else if (pm.right - prev.r > (tokenW(l.s) + 0.6) * body && (END.test(prev.s) || TALK.test(l.s) || pm.right - prev.r > 6 * body)) brk = true;
       else if (TALK.test(l.s) && /^["“「『]/.test(l.s) && END.test(prev.s) && pm.right - prev.r > body * 1.2) brk = true;
     }
-    if (brk) { close(); cur = start(quotes.has(l) ? 'quote' : 'p', l); if (no) lastNo = no; } else add(cur!, prev!, l);
+    if (brk) { close(); const was = blocks.at(-1); cur = start(quotes.has(l) ? 'quote' : 'p', l); space(l, cur.b, !pics && was?.t !== 'h' && was?.t !== 'img'); if (no) lastNo = no; } else add(cur!, prev!, l);
     prev = l;
   }
   close(); wait.forEach(x => emit(pic(x)));
+  const usual = pct(gaps.filter(g => g.b.t === 'p').map(g => g.dy), 0.5) || lead, big = gaps.filter(g => g.dy > Math.max(lead * 1.7, usual * 1.4)); if (big.length <= Math.max(3, paras * 0.12)) big.forEach(g => g.b.sc = 2);
+  if (ends.length <= Math.max(3, pages.length * 0.12)) ends.forEach(b => b.sc ||= 1);
 
   // 크기만으로 잡힌 제목은 크기 순으로 단계 부여
   const zs = [...new Set(blocks.filter(b => b.t === 'h').map(b => b.z!))].sort((a, b) => b - a);
@@ -336,7 +350,7 @@ export function assemble(raw: Line[][], heights: number[], figs: Fig[][] = [], w
 
 /** pdfjs 문서 → Doc */
 export async function importPdf(pdf: any, fallback: string, onProgress?: (n: number, of: number) => void, OPS?: Record<string, number>): Promise<Doc> {
-  let figs: Fig[][] = []; const raws: Run[][] = [], boxes: Frame[][] = [], flagged = new Set<string>();
+  let figs: Fig[][] = []; const raws: Run[][] = [], boxes: Frame[][] = [], orns: Box[][] = [], flagged = new Set<string>();
   const raw: Line[][] = [], hs: number[] = [], ws: number[] = [], warnings: string[] = []; let empty = 0, bad = 0, chars = 0, vert = 0; const dests = new Map<string, any>();
   for (let n = 1; n <= pdf.numPages; n++) {
     const page = await pdf.getPage(n), vp = page.getViewport({ scale: 1 }), v = vp.transform, tc = await page.getTextContent();
@@ -356,15 +370,15 @@ export async function importPdf(pdf: any, fallback: string, onProgress?: (n: num
       const cx = x + it.width / 2, cy = y - z * 0.3, k = links.find(l => cx >= l.x0 - 1 && cx <= l.x1 + 1 && cy >= l.y0 - 2 && cy <= l.y1 + 2)?.k;
       runs.push({ s, x, y, w: it.width, z, sp: false, k, f: it.fontName });
     }
-    let fg: Fig[] = []; const fr: Frame[] = []; if (OPS && n > 1) try { fg = findFigures(await page.getOperatorList(), OPS, v, vp.width, vp.height, runs, turned, fr); } catch { /* 그림 없이 진행 */ }
-    figs.push(fg); boxes.push(fr); raws.push(runs); hs.push(vp.height); ws.push(vp.width); page.cleanup(); onProgress?.(n, pdf.numPages);
+    let fg: Fig[] = []; const fr: Frame[] = [], or: Box[] = []; if (OPS && n > 1) try { fg = findFigures(await page.getOperatorList(), OPS, v, vp.width, vp.height, runs, turned, fr, or); } catch { /* 그림 없이 진행 */ }
+    figs.push(fg); boxes.push(fr); orns.push(or); raws.push(runs); hs.push(vp.height); ws.push(vp.width); page.cleanup(); onProgress?.(n, pdf.numPages);
     if (n % 20 === 0) await new Promise(r => setTimeout(r));
   }
   if (chars < pdf.numPages * 12) throw new Error('SCANNED');
   const mono = monoFonts(raws, flagged);
   // 위아래에 줄만 있는 코드 목록은 표가 아니다
   if (mono.size) figs = figs.map((fs, i) => fs.filter(f => { if (f.id || f.grid) return true; let m = 0, n = 0; const t: string[] = []; for (const r of raws[i]) if (r.x + r.w / 2 > f.x0 && r.x + r.w / 2 < f.x1 && r.y - r.z * 0.3 > f.y0 && r.y - r.z * 0.3 < f.y1 && !/^\s*\d{1,4}\s*$/.test(r.s)) { n += r.s.length; if (mono.has(r.f!)) { m += r.s.length; t.push(r.s); } } return !(n && m > n * 0.8 && (f.k === 'tbl' ? t.some(codey) : t.filter(codey).length > t.length * 0.3)); }));
-  figs = dropRepeated(figs);
+  figs = dropRepeated(figs); markOrnaments(figs, ws, hs);
   raws.forEach((runs, i) => { // 그림과 표 안의 글자는 그림으로 보이므로 본문에서 뺀다
     const inFig = (r: Run) => figs[i].some(f => r.x + r.w / 2 > f.x0 && r.x + r.w / 2 < f.x1 && r.y - r.z * 0.3 > f.y0 && r.y - r.z * 0.3 < f.y1), ls = pageLines(figs[i].length ? runs.filter(r => !inFig(r)) : runs, ws[i], i, mono);
     if (!figs[i].length && ls.reduce((k, l) => k + l.s.length, 0) < 15) empty++; raw.push(ls);
@@ -372,7 +386,7 @@ export async function importPdf(pdf: any, fallback: string, onProgress?: (n: num
   if (empty > pdf.numPages * 0.2) warnings.push(`empty:${empty}`);
   if (bad > chars * 0.03) warnings.push('font');
   if (vert > 50) warnings.push('vertical');
-  const { blocks, lineBlock } = assemble(raw, hs, figs, ws, mono, boxes);
+  const { blocks, lineBlock } = assemble(raw, hs, figs, ws, mono, boxes, orns);
 
   // 주석 번호의 링크가 가리키는 블록
   const where = new Map<string, { pi: number; y: number | null } | null>();

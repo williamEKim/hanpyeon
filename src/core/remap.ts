@@ -11,3 +11,14 @@ export function mapper(old: Block[], next: Block[]) {
     return { b: best, f: f && text[best].length ? Math.min(1, text[best].indexOf(key) / text[best].length) : 0 };
   };
 }
+
+/** 회차의 시작처럼 블록 맨 앞을 옮길 때. 제목이나 짧은 대사는 글자가 적으므로 같은 쪽의 똑같은 줄을 먼저 찾고, 앞뒤 줄까지 비교한다 */
+export function starter(old: Block[], next: Block[], map = mapper(old, next)) {
+  const same = new Map<string, number[]>(); next.forEach((b, i) => { if (b.s) (same.get(b.s) || same.set(b.s, []).get(b.s)!).push(i); }); const ratio = next.length / (old.length || 1);
+  return (i: number): number => {
+    if (i >= old.length) return next.length; if (i <= 0) return 0; const o = old[i];
+    const c = (same.get(o.s) || []).filter(k => o.pg === undefined || next[k].pg === undefined || Math.abs(next[k].pg! - o.pg) <= 1);
+    if (c.length) { const hit = (k: number) => (old[i + 1] && next[k + 1]?.s === old[i + 1].s ? 2 : 0) + (next[k - 1]?.s === old[i - 1].s ? 1 : 0) + (next[k].t === o.t ? 0.5 : 0) - Math.abs(k - i * ratio) / next.length; return c.reduce((a, b) => hit(b) > hit(a) ? b : a); }
+    return map(i, 0).b;
+  };
+}

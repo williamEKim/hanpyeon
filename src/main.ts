@@ -1,9 +1,10 @@
 import './style.css';
 import { initLang, langChoice, setLang, T } from './i18n/index.ts';
 import { ANALYZER, type Block, type Method, type Plan, type Ref } from './core/types.ts';
-import { headingMarks, makePlan, mergeUp, parseLlm, prompts, rename, splitAt } from './core/split.ts';
+import { headingMarks, makePlan, mergeUp, parseLlm, prompts, rename, splitAt, unit } from './core/split.ts';
 import { books, delBook, getBook, getFile, getText, putBook, type Book } from './db.ts';
-import { importFile, openPdf, outdated, reanalyze, renderPage, renderPart } from './importer.ts';
+import type { Episode } from './core/types.ts';
+import { importFile, openPdf, outdated, reanalyze, renderPage, renderPart, retarget } from './importer.ts';
 import { hiddenNotes, noteBody } from './core/notes.ts';
 import { exportAll, importAll, save } from './backup.ts';
 import * as auto from './auto.ts';
@@ -40,7 +41,7 @@ function sheet(title: string, ...body: Kid[]): { close: () => void; el: HTMLElem
 function ask(title: string, text: string, ok: string, danger = false): Promise<boolean> { return new Promise(r => { const s = sheet(title, h('p', { class: 'sub' }, text), h('div', { class: 'row2' }, h('button', { class: 'btn', onclick: () => { s.close(); r(false); } }, T.cancel), h('button', { class: 'btn ' + (danger ? 'danger' : 'pri'), onclick: () => { s.close(); r(true); } }, ok))); }); }
 
 /* ---------- 설정 ---------- */
-const DEF = { font: 'pretendard', size: 18, lh: 1.85, pad: 22, gap: 0.9, indent: false, just: false, theme: 'dark', target: 5000, desc: false, notes: false };
+const DEF = { font: 'pretendard', size: 18, lh: 1.85, pad: 22, gap: 0.9, indent: false, just: false, theme: 'dark', target: 5000, desc: false, notes: false, flow: true, ai: false };
 type Cfg = typeof DEF; let cfg: Cfg = { ...DEF };
 try { cfg = { ...DEF, ...JSON.parse(localStorage.getItem('cfg') || '{}') }; } catch { /* 기본값 사용 */ }
 const setCfg = (p: Partial<Cfg>) => { cfg = { ...cfg, ...p }; try { localStorage.setItem('cfg', JSON.stringify(cfg)); } catch { /* 저장 불가 */ } paint(); };
@@ -103,10 +104,10 @@ async function doImport(fs: File[]) {
 /* ---------- 다시 분석 ---------- */
 async function redo(list: Book[]) {
   if (busy) return; const manual = list.filter(b => /manual|llm/.test(b.plan.used)), big = list.reduce((a, b) => a + b.pages, 0);
-  if (!await ask(T.redo, T.redoBody(list.length, manual.length > 0, big > 600), T.redo)) return;
+  const how = await new Promise<number>(r => { const b = (n: number, t: string, c = '') => h('button', { class: 'btn ' + c, onclick: () => { s.close(); r(n); } }, t), s = sheet(T.redo, h('p', { class: 'sub' }, T.redoBody(list.length, manual.length > 0, big > 600)), manual.length < list.length && b(2, T.redoSplit, 'pri'), b(1, T.redoKeep, manual.length < list.length ? '' : 'pri'), b(0, T.cancel)); }); if (!how) return;
   busy = true; await auto.run(true); const msg = h('p', {}, T.preparing), bar = h('i', { style: 'width:0' }), nm = h('div', { class: 'sub clip' }), w = h('div', { class: 'dim busy', role: 'status' }, h('div', { class: 'card' }, nm, msg, h('div', { class: 'bar' }, bar))); document.body.append(w);
   const lost: string[] = []; let ok = 0, wake: any = null; try { wake = await (navigator as any).wakeLock?.request('screen'); } catch { /* 없어도 진행 */ }
-  for (const [k, b] of list.entries()) { nm.textContent = `${list.length > 1 ? `${k + 1}/${list.length} ` : ''}${b.title}`; try { await reanalyze(b, (s, p) => { msg.textContent = s; if (p !== undefined) bar.style.width = p * 100 + '%'; }); ok++; } catch (e: any) { lost.push(e.message === 'NOFILE' ? `${b.title}: ${T.noOriginal}` : `${b.title}: ${e.message}`); } }
+  for (const [k, b] of list.entries()) { nm.textContent = `${list.length > 1 ? `${k + 1}/${list.length} ` : ''}${b.title}`; try { await reanalyze(b, (s, p) => { msg.textContent = s; if (p !== undefined) bar.style.width = p * 100 + '%'; }, undefined, how === 2); ok++; } catch (e: any) { lost.push(e.message === 'NOFILE' ? `${b.title}: ${T.noOriginal}` : `${b.title}: ${e.message}`); } }
   wake?.release?.(); w.remove(); busy = false; await route(); if (lost.length) sheet(T.redoFailed, ...lost.map(e => h('p', { class: 'sub' }, e))); else toast(T.redoDone(ok));
 }
 function redoBar(all: Book[]) {
@@ -123,6 +124,7 @@ function viewBook(b: Book) {
   return h('main', { class: 'pg book' }, h('header', { class: 'top flo' }, ib('back', T.toLibrary, () => go('#/')), h('span', { class: 'grow' }), ib('more', T.bookMenu, menu)),
     h('section', { class: 'bh' }, b.cover && h('div', { class: 'bg', style: `background-image:url("${b.cover}")` }), cover(b, 'lg'), h('div', { class: 'grow' }, h('h1', {}, b.title), b.author && h('p', {}, b.author), h('p', { class: 'sub' }, T.bookSum(eps.length, fmt(b.chars))), h('p', { class: 'sub' }, T.total(mins(b.chars, b))), h('div', { class: 'tags' }, h('span', {}, b.kind.toUpperCase()), b.pages ? h('span', {}, T.pages(b.pages)) : null, h('span', {}, used(b.plan.used))))),
     outdated(b) && h('div', { class: 'inst' }, h('span', { class: 'grow' }, h('strong', {}, T.newMethod), h('span', { class: 'sub' }, T.news)), h('button', { class: 'btn pri sm', onclick: () => redo([b]) }, T.redo)),
+    !outdated(b) && b.plan.rev !== 2 && !/manual|llm/.test(b.plan.used) && !flag('nosplit' + b.id) && (() => { const el = h('div', { class: 'inst' }, h('span', { class: 'grow' }, h('strong', {}, T.newSplit), h('span', { class: 'sub' }, T.newSplitBody)), h('button', { class: 'btn pri sm', onclick: async () => { const blocks = await getText(b.id); if (!blocks) return; b.plan = makePlan({ blocks, outline: b.outline }, b.plan.method, retarget(b.plan.target, b.lang), b.plan.depth); await putBook(b); await route(); toast(T.splitDone(b.plan.episodes.length, used(b.plan.used))); } }, T.resplit), ib('x', T.hideNotice, () => { flag('nosplit' + b.id, true); el.remove(); })); return el; })(),
     b.warnings.map(w => h('p', { class: 'warn' }, warning(w))),
     h('div', { class: 'cta' }, h('a', { class: 'btn pri', href: `#/r/${b.id}/${Math.max(0, cur)}` }, cur < 0 ? T.firstEp : T.resumeEp(cur + 1)), h('a', { class: 'btn', href: `#/b/${b.id}/edit` }, icon('cut'), T.adjust)),
     h('div', { class: 'lh' }, h('h2', {}, T.eps + ' ', h('b', {}, eps.length)), srt), list);
@@ -135,13 +137,14 @@ async function viewEdit(b: Book) {
   const set = async (p: Plan) => { b.plan = p; await putBook(b); draw(); };
   const re = async (m: Method, target = b.plan.target, depth = b.plan.depth) => { if (/manual|llm/.test(b.plan.used) && !await ask(T.resplit, T.resplitBody, T.resplit)) { draw(); return; } await set(makePlan(doc, m, target, depth)); };
   const M: [Method, string, boolean][] = [['auto', T.mAuto, true], ['outline', T.mOutline, hasO], ['headings', T.mHeadings, nh > 1], ['length', T.mLength, true]];
+  let more = false;
   function draw() {
-    const p = b.plan, marks = p.used === 'outline' ? b.outline : p.used === 'headings' ? headingMarks(blocks) : [], lvs = [...new Set(marks.map(m => m.lv))].sort();
-    const out = h('output', {}, T.about(p.target));
-    opts.replaceChildren(h('div', { class: 'seg' }, M.map(([m, t, en]) => h('button', { disabled: !en, class: p.method === m ? 'on' : '', 'aria-pressed': String(p.method === m), onclick: () => re(m, p.target, 0) }, t))),
-      h('label', { class: 'rng' }, h('span', {}, T.epLen + ' ', out), h('input', { type: 'range', min: 1500, max: 15000, step: 500, value: p.target, oninput: (e: any) => { out.textContent = T.about(+e.target.value); }, onchange: (e: any) => { setCfg({ target: +e.target.value }); re(/manual|llm/.test(p.method) ? 'auto' : p.method, +e.target.value); } })),
-      lvs.length > 1 ? h('div', { class: 'seg' }, [0, ...lvs].map(d => h('button', { class: p.depth === d ? 'on' : '', 'aria-pressed': String(p.depth === d), onclick: () => re(p.method, p.target, d) }, d ? T.depth(d) : T.depthAuto))) : '' as any,
-      h('button', { class: 'btn', onclick: llm }, T.byAi));
+    const p = b.plan, marks = p.used === 'outline' ? b.outline : p.used === 'headings' ? headingMarks(blocks) : [], lvs = [...new Set(marks.map(m => m.lv))].sort(), k = unit(b.lang), about = (n: number) => `${T.about(n)} · ${mins(n, b)}`;
+    const out = h('output', {}, about(p.target));
+    opts.replaceChildren(h('label', { class: 'rng' }, h('span', {}, T.epLen + ' ', out), h('input', { type: 'range', min: 1500 * k, max: 15000 * k, step: 500 * k, value: p.target, oninput: (e: any) => { out.textContent = about(+e.target.value); }, onchange: (e: any) => { setCfg({ target: Math.round(+e.target.value / k) }); re(/manual|llm/.test(p.method) ? 'auto' : p.method, +e.target.value); } })),
+      h('details', { open: more, ontoggle: (e: any) => { more = e.target.open; } }, h('summary', {}, T.basis(used(p.used))), h('div', { class: 'opts' }, h('div', { class: 'seg' }, M.map(([m, t, en]) => h('button', { disabled: !en, class: p.method === m ? 'on' : '', 'aria-pressed': String(p.method === m), onclick: () => re(m, p.target, 0) }, t))),
+        lvs.length > 1 ? h('div', { class: 'seg' }, [0, ...lvs].map(d => h('button', { class: p.depth === d ? 'on' : '', 'aria-pressed': String(p.depth === d), onclick: () => re(p.method, p.target, d) }, d ? T.depth(d) : T.depthAuto))) : '' as any)),
+      cfg.ai ? h('button', { class: 'btn', onclick: llm }, T.byAi) : '' as any);
     sum.textContent = T.editHelp(used(p.used), p.episodes.length);
     list.replaceChildren(...p.episodes.map((e, i) => h('li', {}, h('button', { onclick: () => one(i) }, h('span', { class: 'ep' }, `EP.${i + 1}`), h('span', { class: 'grow' }, h('strong', { class: 'clip2' }, e.title), h('span', { class: 'sub clip' }, `${fmt(e.chars)}${blocks[e.start]?.pg !== undefined ? T.fromPage(blocks[e.start].pg! + 1) : ''}`)), icon('more')))));
   }
@@ -172,10 +175,8 @@ async function picture(b: Book, x: Block, width: number): Promise<HTMLElement> {
   const url = URL.createObjectURL(blob), im = h('img', { alt: '' }) as HTMLImageElement; im.src = url; try { await im.decode(); } finally { URL.revokeObjectURL(url); } return im;
 }
 function viewReader(b: Book, blocks: Block[], i: number) {
-  const eps = b.plan.episodes, e = eps[i], art = h('article', { class: 'txtb' }); document.body.className = 'reading';
-  const first = blocks[e.start], skip = first?.t === 'h' && e.title.startsWith(first.s.slice(0, 20)) ? e.start + 1 : e.start;
-  const nodes: [number, HTMLElement][] = []; let dead = false;
-  const linked = hiddenNotes(blocks), only = blocks.slice(skip, e.end).every((x, k) => linked.has(skip + k) || x.t === 'h'), hideNotes = !cfg.notes && !only; // 주석만 모인 회차는 그대로 보여준다
+  const eps = b.plan.episodes; let e = eps[i], art!: HTMLElement; document.body.className = 'reading';
+  const nodes: [number, HTMLElement][] = [], linked = hiddenNotes(blocks); let dead = false;
   const note = (r: Ref) => { const list = blocks.slice(r.n!, r.m ?? r.n! + 1); sheet(T.note(r.l.replace(/[()[\]]/g, '')), h('div', { class: 'fnb' }, list.map((x, k) => h('p', {}, noteBody(x.s, k === 0))))); };
   // 그림은 화면 가까이 왔을 때 하나씩 그린다. 비율로 자리를 먼저 잡아 본문이 밀리지 않는다
   const look = new IntersectionObserver(es => { for (const en of es) if (en.isIntersecting) { look.unobserve(en.target); (en.target as any).draw(); } }, { rootMargin: '1200px 0px' });
@@ -193,27 +194,43 @@ function viewReader(b: Book, blocks: Block[], i: number) {
   const plain = (x: Block, a: number, z: number): Kid[] => { const o: Kid[] = []; let q = a; for (const [s, t] of x.c || []) { const f = Math.max(s, q), g = Math.min(t, z); if (f >= g) continue; if (f > q) o.push(x.s.slice(q, f)); o.push(h('code', {}, x.s.slice(f, g))); q = g; } if (q < z) o.push(x.s.slice(q, z)); return o; };
   const codeBox = (x: Block) => { const b = ib('copy', T.copyCode, async ev => { ev.stopPropagation(); try { await navigator.clipboard.writeText(x.s); b.replaceChildren(icon('check')); setTimeout(() => b.replaceChildren(icon('copy')), 1400); toast(T.codeCopied); } catch { sheet(T.code, h('textarea', { rows: 12, readOnly: true, value: x.s })); } }); return h('div', { class: 'code' }, h('pre', { tabIndex: 0, 'aria-label': T.code }, h('code', {}, x.s)), b); };
   const text = (x: Block): Kids => { if (!x.r?.length) return plain(x, 0, x.s.length); const o: Kid[] = []; let q = 0; for (const r of x.r) { o.push(...plain(x, q, r.a)); q = r.a; o.push(r.n === undefined ? h('sup', { class: 'fn' }, r.l) : h('button', { class: 'fn', 'aria-label': T.noteOpen(r.l), onclick: (ev: Event) => { ev.stopPropagation(); note(r); } }, r.l)); } o.push(...plain(x, q, x.s.length)); return o; };
-  for (let k = skip; k < e.end; k++) { if (hideNotes && linked.has(k)) continue; const x = blocks[k], n = x.t === 'img' ? pic(x) : x.t === 'code' ? codeBox(x) : h(x.t === 'h' ? 'h3' : 'p', { class: x.t === 'quote' ? 'note' : x.t }, text(x)); nodes.push([k, n]); art.append(n); }
+  // 화면에 이어 붙인 회차들. 끝에 가까워지면 다음 회차를 아래에 붙여 끊김 없이 읽는다
+  const secs: { i: number; e: Episode; art: HTMLElement; el: HTMLElement }[] = [], FLOW = 8;
+  const mount = (j: number): HTMLElement => {
+    const x0 = eps[j], a = h('article', { class: 'txtb' }), first = blocks[x0.start], skip = first?.t === 'h' && x0.title.startsWith(first.s.slice(0, 20)) ? x0.start + 1 : x0.start;
+    const only = blocks.slice(skip, x0.end).every((x, k) => linked.has(skip + k) || x.t === 'h'), hideNotes = !cfg.notes && !only; // 주석만 모인 회차는 그대로 보여준다
+    for (let k = skip; k < x0.end; k++) { const x = blocks[k]; if (hideNotes && linked.has(k) || x.t === 'break' && (k === skip || k === x0.end - 1)) continue; const n = x.t === 'img' ? pic(x) : x.t === 'code' ? codeBox(x) : h(x.t === 'h' ? 'h3' : 'p', { class: x.t === 'quote' ? 'note' : x.t }, text(x)); nodes.push([k, n]); a.append(n); }
+    a.addEventListener('click', tap); const el = h('section', {}, secs.length > 0 && h('p', { class: 'sub ends' }, T.epEnd(j)), h('div', { class: 'rh' }, h('span', {}, `EP.${j + 1}`), h('h1', {}, x0.title)), a); secs.push({ i: j, e: x0, art: a, el }); return el;
+  };
+  const tap = () => { if (String(getSelection())) return; clearTimeout(hide); ui(!document.body.classList.contains('ui')); };
   const nav = (d: number) => { const j = i + d; if (j < 0) return toast(T.isFirst); if (j >= eps.length) return toast(T.isLast); if (d > 0) done(); target = j; location.replace(`#/r/${b.id}/${j}`); };
   let target = -1;
   const bar = h('i', {}), pctEl = h('span', {}, '0%');
-  const top = h('header', { class: 'rt' }, ib('back', T.toEpisodes, () => { flush(); location.replace(`#/b/${b.id}`); }), h('div', { class: 'grow' }, h('strong', { class: 'clip' }, e.title), h('span', { class: 'sub clip' }, `EP.${i + 1} · ${b.title}`)), b.file && ib('page', T.original, () => original()));
-  const bot = h('footer', { class: 'rb' }, h('div', { class: 'bar' }, bar), h('div', { class: 'rbn' }, h('button', { onclick: () => nav(-1), disabled: i === 0 }, icon('back'), T.prev), h('button', { onclick: toc }, icon('list'), T.list), pctEl, h('button', { onclick: opts }, icon('gear'), T.settings), h('button', { onclick: () => nav(1), disabled: i === eps.length - 1 }, T.next, icon('next'))));
-  const end = h('section', { class: 'fin' }, h('p', { class: 'sub' }, T.epEnd(i + 1)), i < eps.length - 1 ? h('button', { class: 'btn pri nx', onclick: () => nav(1) }, h('span', { class: 'grow' }, h('small', {}, T.nextEp(i + 2)), h('strong', { class: 'clip' }, eps[i + 1].title)), icon('next')) : h('p', {}, T.isLast), h('button', { class: 'btn', onclick: () => { flush(); location.replace(`#/b/${b.id}`); } }, T.episodes));
-  const root = h('main', { class: 'rd-pg' }, top, h('div', { class: 'rh' }, h('span', {}, `EP.${i + 1}`), h('h1', {}, e.title)), art, end, bot);
+  const tt = h('strong', { class: 'clip' }), ts = h('span', { class: 'sub clip' }), pv = h('button', { onclick: () => nav(-1) }, icon('back'), T.prev) as HTMLButtonElement, nx = h('button', { onclick: () => nav(1) }, T.next, icon('next')) as HTMLButtonElement;
+  const top = h('header', { class: 'rt' }, ib('back', T.toEpisodes, () => { flush(); location.replace(`#/b/${b.id}`); }), h('div', { class: 'grow' }, tt, ts), b.file && ib('page', T.original, () => original()));
+  const bot = h('footer', { class: 'rb' }, h('div', { class: 'bar' }, bar), h('div', { class: 'rbn' }, pv, h('button', { onclick: toc }, icon('list'), T.list), pctEl, h('button', { onclick: opts }, icon('gear'), T.settings), nx));
+  const end = h('section', { class: 'fin' }), tail = () => { const l = secs.at(-1)!.i; end.replaceChildren(h('p', { class: 'sub' }, T.epEnd(l + 1)), l < eps.length - 1 ? h('button', { class: 'btn pri nx', onclick: () => jump(l + 1) }, h('span', { class: 'grow' }, h('small', {}, T.nextEp(l + 2)), h('strong', { class: 'clip' }, eps[l + 1].title)), icon('next')) : h('p', {}, T.isLast), h('button', { class: 'btn', onclick: () => { flush(); location.replace(`#/b/${b.id}`); } }, T.episodes)); };
+  const jump = (j: number) => { done(); target = j; location.replace(`#/r/${b.id}/${j}`); };
+  const face = () => { tt.textContent = e.title; ts.textContent = `EP.${i + 1} · ${b.title}`; pv.disabled = i === 0; nx.disabled = i === eps.length - 1; };
+  const body = h('div', {}, mount(i)); art = secs[0].art; const root = h('main', { class: 'rd-pg' }, top, body, end, bot); face(); tail();
   app.replaceChildren(root);
+  const grow = () => { while (cfg.flow && ready && !dead && secs.length < FLOW && secs.at(-1)!.i < eps.length - 1 && end.getBoundingClientRect().top < innerHeight * 2.5) { body.append(mount(secs.at(-1)!.i + 1)); tail(); } };
   const ui = (on: boolean) => document.body.classList.toggle('ui', on); ui(true); let hide = window.setTimeout(() => ui(false), 2200);
-  art.addEventListener('click', () => { if (String(getSelection())) return; clearTimeout(hide); ui(!document.body.classList.contains('ui')); });
   const here = () => { const y = 80; let lo = 0, hi = nodes.length - 1; while (lo < hi) { const m = (lo + hi) >> 1; nodes[m][1].getBoundingClientRect().bottom > y ? hi = m : lo = m + 1; } const n = nodes[lo]; if (!n) return { b: e.start, f: 0 }; const r = n[1].getBoundingClientRect(); return { b: n[0], f: Math.min(1, Math.max(0, (y - r.top) / (r.height || 1))) }; };
   let t = 0, ready = false, ly = 0, quiet = 0;
   const done = () => { b.read = addRead(b.read, e.start, e.end); };
   const flush = () => { if (dead || !ready) return; b.pos = here(); b.opened = Date.now(); putBook(b); };
-  const prog = () => { const a = art.getBoundingClientRect(), p = Math.min(1, Math.max(0, (innerHeight - a.top) / a.height)); bar.style.width = p * 100 + '%'; pctEl.textContent = Math.round(p * 100) + '%'; if (ready && p >= 0.995 && !isRead(b, e)) done(); };
+  const prog = () => {
+    grow(); const now = secs.findLast(x => x.el.getBoundingClientRect().top < innerHeight * 0.4) || secs[0];
+    if (ready) for (const x of secs) if (!isRead(b, x.e) && x.art.getBoundingClientRect().bottom <= innerHeight * 1.005) b.read = addRead(b.read, x.e.start, x.e.end);
+    if (now.i !== i) { i = now.i; e = now.e; art = now.art; face(); history.replaceState(history.state, '', `#/r/${b.id}/${i}`); }
+    const a = art.getBoundingClientRect(), p = Math.min(1, Math.max(0, (innerHeight - a.top) / a.height)); bar.style.width = p * 100 + '%'; pctEl.textContent = Math.round(p * 100) + '%';
+  };
   const onS = () => { prog(); if (performance.now() < quiet) ly = scrollY; else if (ready && Math.abs(scrollY - ly) > 40) { if (scrollY > ly) { clearTimeout(hide); ui(false); } ly = scrollY; } clearTimeout(t); t = window.setTimeout(flush, 400); };
   const onV = () => { if (document.visibilityState === 'hidden') flush(); }, onK = (k: KeyboardEvent) => { if (document.querySelector('.dim,.orig')) { if (k.key === 'Escape') document.querySelector('.orig')?.remove(); return; } if (k.key === 'ArrowLeft') nav(-1); if (k.key === 'ArrowRight') nav(1); };
   addEventListener('scroll', onS, { passive: true }); document.addEventListener('visibilitychange', onV); addEventListener('pagehide', flush); addEventListener('keydown', onK);
   leave = () => { look.disconnect(); clearTimeout(t); clearTimeout(hide); if (target >= 0) { b.pos = { b: eps[target].start, f: 0 }; b.opened = Date.now(); putBook(b); } else flush(); dead = true; removeEventListener('scroll', onS); document.removeEventListener('visibilitychange', onV); removeEventListener('pagehide', flush); removeEventListener('keydown', onK); document.body.className = ''; };
-  const restore = (p: { b: number; f: number }) => { const n = nodes.find(x => x[0] >= p.b)?.[1]; if (n && p.b > skip) { const r = n.getBoundingClientRect(); scrollTo(0, scrollY + r.top + r.height * p.f - 80); } else scrollTo(0, 0); ly = scrollY; };
+  const restore = (p: { b: number; f: number }) => { const n = nodes.find(x => x[0] >= p.b)?.[1]; if (n && n !== nodes[0]?.[1]) { const r = n.getBoundingClientRect(); scrollTo(0, scrollY + r.top + r.height * p.f - 80); } else scrollTo(0, 0); ly = scrollY; };
   const at = b.pos && b.pos.b >= e.start && b.pos.b < e.end ? { ...b.pos } : null;
   scrollTo(0, 0); const begin = () => { if (dead) return; if (at) restore(at); ly = scrollY; ready = true; prog(); flush(); };
   (document.fonts?.ready ?? Promise.resolve()).then(() => requestAnimationFrame(begin));
@@ -224,7 +241,7 @@ function viewReader(b: Book, blocks: Block[], i: number) {
     const draw = () => body.replaceChildren(h('div', { class: 'ths' }, THEMES().map(([k, n, bg, fg]) => h('button', { style: `background:${bg};color:${fg}`, class: cfg.theme === k ? 'on' : '', 'aria-pressed': String(cfg.theme === k), onclick: () => { setCfg({ theme: k }); draw(); } }, n))), h('div', { class: 'fts' }, FONTS().map(([k, n, f]) => h('button', { style: `font-family:${f}`, class: cfg.font === k ? 'on' : '', 'aria-pressed': String(cfg.font === k), onclick: () => { keep(() => setCfg({ font: k })); draw(); } }, n))),
       step(T.fontSize, String(cfg.size), () => setCfg({ size: cl(cfg.size - 1, 12, 34) }), () => setCfg({ size: cl(cfg.size + 1, 12, 34) })), step(T.lineH, cfg.lh.toFixed(2), () => setCfg({ lh: cl(cfg.lh - .1, 1.3, 2.8) }), () => setCfg({ lh: cl(cfg.lh + .1, 1.3, 2.8) })), step(T.paraGap, cfg.gap.toFixed(1), () => setCfg({ gap: cl(cfg.gap - .3, 0, 3) }), () => setCfg({ gap: cl(cfg.gap + .3, 0, 3) })), step(T.margin, String(cfg.pad), () => setCfg({ pad: cl(cfg.pad - 4, 6, 60) }), () => setCfg({ pad: cl(cfg.pad + 4, 6, 60) })),
       ...([['indent', T.indent], ['just', T.justify]] as const).map(([k, n]) => h('label', { class: 'stp' }, h('span', { class: 'grow' }, n), h('input', { type: 'checkbox', checked: cfg[k], onchange: () => keep(() => setCfg({ [k]: !cfg[k] })) }))));
-    draw(); sheet(T.view, body, linked.size > 0 && h('label', { class: 'stp' }, h('span', { class: 'grow' }, T.notesInline), h('input', { type: 'checkbox', checked: cfg.notes, onchange: () => { flush(); setCfg({ notes: !cfg.notes }); route(); } })));
+    draw(); sheet(T.view, body, h('label', { class: 'stp' }, h('span', { class: 'grow' }, T.flow), h('input', { type: 'checkbox', checked: cfg.flow, onchange: () => { flush(); setCfg({ flow: !cfg.flow }); route(); } })), linked.size > 0 && h('label', { class: 'stp' }, h('span', { class: 'grow' }, T.notesInline), h('input', { type: 'checkbox', checked: cfg.notes, onchange: () => { flush(); setCfg({ notes: !cfg.notes }); route(); } })));
   }
   async function original() {
     let n = (blocks[here().b]?.pg ?? 0) + 1, z = 1, my = 0; const box = h('div', { class: 'ob' }, T.opening), lab = h('span', {}, '');
@@ -241,10 +258,12 @@ async function viewSettings() {
   return h('main', { class: 'pg' }, h('header', { class: 'top' }, h('h1', {}, T.settings)),
     h('section', { class: 'card' }, h('h2', {}, T.lang), langPicker(route)),
     h('section', { class: 'card' }, h('h2', {}, T.howTo), !installed() && h('button', { class: 'btn pri', onclick: install }, T.installApp), h('button', { class: 'btn', onclick: () => tour() }, T.showHowTo)),
+    h('section', { class: 'card' }, h('h2', {}, T.reader), h('label', { class: 'stp' }, h('span', { class: 'grow' }, T.flow), h('input', { type: 'checkbox', checked: cfg.flow, onchange: () => setCfg({ flow: !cfg.flow }) }))),
     await autoCard(),
     h('section', { class: 'card' }, h('h2', {}, T.manualBackup), h('p', { class: 'sub' }, T.manualBackupBody), h('label', { class: 'stp' }, h('span', { class: 'grow' }, T.withPdf), inc),
       h('div', { class: 'row2' }, h('button', { class: 'btn pri', onclick: async (e: any) => { const t = e.currentTarget; t.disabled = true; try { const bl = await exportAll(inc.checked); const nm = `hanpyeon-${new Date().toISOString().slice(0, 10)}.zip`; const s = sheet(T.backupReady, h('p', { class: 'sub' }, `${nm} · ${mb(bl.size) === '0MB' ? T.under1 : mb(bl.size)}`), h('button', { class: 'btn pri', onclick: async () => { s.close(); if (await save(bl, nm)) await auto.markOut(); } }, T.saveFile)); } catch (x: any) { toast(`${T.backupFail} ${x.message}`); } t.disabled = false; } }, T.makeBackup), h('button', { class: 'btn', onclick: () => chooseFile('.zip,application/zip', false, async ([f]) => { if (!await ask(T.loadBackup, T.loadBackupBody, T.load)) return; try { toast(T.loaded(await importAll(f))); } catch (x: any) { toast(x.message); } }) }, T.load))),
     h('section', { class: 'card' }, h('h2', {}, T.storage), h('p', { class: 'sub' }, `${T.usage(mb(est?.usage))} ${per ? T.kept : T.notKept}`), h('p', { class: 'sub' }, T.localOnly)),
+    h('section', { class: 'card' }, h('h2', {}, T.advanced), h('label', { class: 'stp' }, h('span', { class: 'grow' }, T.aiOn), h('input', { type: 'checkbox', checked: cfg.ai, onchange: () => setCfg({ ai: !cfg.ai }) })), h('p', { class: 'sub' }, T.aiOnBody)),
     h('section', { class: 'card' }, h('h2', {}, T.license), h('p', { class: 'sub' }, `${T.app} ${__VERSION__}`), h('p', { class: 'sub' }, '© 2026 William Dongyeon Kim · Apache License 2.0'), h('p', { class: 'sub' }, T.fontLic), h('button', { class: 'btn', onclick: async () => { const t = await fetch('./notices.txt').then(r => r.text()).catch(() => T.noticeFail); sheet(T.oss, h('pre', { class: 'lic' }, t)); } }, T.ossShow)), tabs('set'));
 }
 
