@@ -52,12 +52,12 @@ export async function reanalyze(b: Book, say: Say, given?: ArrayBuffer, resplit 
   const next: Book = { ...b, pages: doc.pages, outline: doc.outline, plan, chars: plan.episodes.reduce((a, e) => a + e.chars, 0), warnings: doc.warnings, pos: b.pos && map(b.pos.b, b.pos.f), read: b.read.map(([s, e]) => [end(s), end(e)] as [number, number]).filter(([s, e]) => e > s), file: pdf, ver: ANALYZER, lang };
   await addBook(next, doc.blocks, given); return next;
 }
-export async function importFile(file: File, target: number, say: Say): Promise<{ book: Book; dup: boolean; redone?: boolean }> {
+export async function importFile(file: File, target: number, say: Say, folder = ''): Promise<{ book: Book; dup: boolean; redone?: boolean }> {
   const name = file.name.replace(/\.[^.]+$/, '').normalize('NFC'), ext = (file.name.match(/\.([^.]+)$/)?.[1] || '').toLowerCase();
   say(T.readingFile); const buf = await file.arrayBuffer();
   const id = [...new Uint8Array(await crypto.subtle.digest('SHA-256', buf))].slice(0, 12).map(x => x.toString(16).padStart(2, '0')).join('');
   const old = (await books()).find(b => b.id === id); if (old) return outdated(old) ? { book: await reanalyze(old, say, buf), dup: true, redone: true } : { book: old, dup: true };
   const { doc, pdf } = await parse(buf, name, ext, say); say(T.splitting, 1); const lang = langOf(doc), plan = makePlan(doc, 'auto', target * unit(lang));
-  const book: Book = { id, title: doc.title, author: doc.author, cover: doc.cover, kind: pdf ? 'pdf' : ext, pages: doc.pages, chars: plan.episodes.reduce((a, e) => a + e.chars, 0), added: Date.now(), opened: 0, outline: doc.outline, plan, pos: null, read: [], warnings: doc.warnings, file: pdf, ver: ANALYZER, lang };
+  const book: Book = { id, title: doc.title, author: doc.author, cover: doc.cover, kind: pdf ? 'pdf' : ext, pages: doc.pages, chars: plan.episodes.reduce((a, e) => a + e.chars, 0), added: Date.now(), opened: 0, outline: doc.outline, plan, pos: null, read: [], warnings: doc.warnings, file: pdf, ver: ANALYZER, lang, ...(folder ? { folder } : {}) };
   await addBook(book, doc.blocks, buf); return { book, dup: false }; // 원본을 남겨 두면 나중에 다시 넣지 않고도 다시 분석할 수 있다
 }

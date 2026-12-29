@@ -75,3 +75,16 @@ html.night .txtb .img.tbl>*{filter:invert(.9) hue-rotate(180deg)}
 .ob.mid{display:grid;align-items:center}.ob img{display:block;background:#fff}
 @media(min-width:760px){.ob canvas{max-width:none}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+
+/* 서재: 폴더, 선택, 끌기 */
+.lib .cell{position:relative;display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;text-align:left;min-width:0;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;touch-action:manipulation}.lib .cell .cover{width:100%;flex:none;transition:transform .15s;border:2px solid transparent}.lib .cell img{pointer-events:none}.cell .clip2{word-break:keep-all}
+.cover.fold{grid-template:1fr 1fr/1fr 1fr;gap:6px;padding:9px;place-items:stretch}.cover.fold>*{border-radius:3px;background:#35353d;min-height:0;min-width:0}
+.ck{display:none;width:24px;height:24px;border-radius:50%;border:1.5px solid #fff;background:#0009;color:#fff;place-items:center;flex:none}.ck svg{width:15px;height:15px;stroke-width:2.6}.ck.f{background:var(--ac)}.picking .ck{display:grid}.cell .ck{position:absolute;top:8px;right:8px}
+.lib .cell.sel .cover,.lib .lift .cover{border-color:var(--ac2)}.lib .lift .cover{transform:scale(1.06)}.lib .gone{opacity:.25}.lib .over .cover{transform:scale(.92);border-color:#fff;outline:5px solid var(--ac)}
+.allb{flex:1;display:flex;align-items:center;gap:10px;min-height:44px;padding-left:8px;font-size:17px;font-weight:700}.picking .hero,.picking .inst{opacity:.35}
+.ghost{position:fixed;z-index:20;left:0;top:0;pointer-events:none;opacity:.93}.ghost .cover{border-color:var(--ac2)}
+.tip{position:fixed;z-index:21;left:16px;right:16px;bottom:calc(var(--sb) + 76px);margin:auto;width:fit-content;max-width:calc(100% - 32px);padding:12px 16px;border-radius:8px;background:#f1f1f5;color:#1a1a1e;font-size:14px;font-weight:500;pointer-events:none}.tip:empty{display:none}
+.tabs button{flex:1;display:grid;justify-items:center;gap:1px;padding:7px 0 6px;font-size:11px;color:var(--tx)}.tabs .red{color:#ff8585}
+.btn.left{justify-content:flex-start}.nf{display:grid;gap:10px}.err{color:#ff8585;font-size:13px}.err:empty{display:none}.sheet h3{font-size:14px;margin-top:8px}
+.toast:has(~.dim){visibility:hidden}
+body:has(.tip:not(:empty)) .toast{visibility:hidden}

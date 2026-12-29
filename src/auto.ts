@@ -17,7 +17,7 @@ export const folder = () => kvGet<Dir>('dir');
 export const folderOk = async (d?: Dir, ask = false) => { d ||= await folder(); if (!d) return false; const o = { mode: 'readwrite' }; try { return (await d.queryPermission(o)) === 'granted' || (ask && (await d.requestPermission(o)) === 'granted'); } catch { return false; } };
 
 const hash = (s: string) => { let a = 0x811c9dc5, b = 5381; for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = Math.imul(a ^ c, 0x01000193); b = Math.imul(b, 33) ^ c; } return (a >>> 0).toString(36) + (b >>> 0).toString(36); };
-const core = (l: Book[]) => hash(JSON.stringify(l.map(b => [b.id, b.title, b.author, b.plan]))), full = (l: Book[]) => hash(JSON.stringify(l.map(b => [b.id, b.title, b.author, b.plan, b.pos, b.read])));
+const core = (l: Book[]) => hash(JSON.stringify(l.map(b => [b.id, b.title, b.author, b.plan, ...(b.folder ? [b.folder] : [])]))), full = (l: Book[]) => hash(JSON.stringify(l.map(b => [b.id, b.title, b.author, b.plan, b.pos, b.read, ...(b.folder ? [b.folder] : [])])));
 const p2 = (n: number) => String(n).padStart(2, '0');
 export const day = (d = new Date()) => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
 /** 회차 구성이나 책 목록이 바뀌면 바로, 읽은 위치만 바뀌면 6시간마다 저장한다 */

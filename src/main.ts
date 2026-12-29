@@ -2,12 +2,13 @@ import './style.css';
 import { initLang, langChoice, setLang, T } from './i18n/index.ts';
 import { ANALYZER, type Block, type Method, type Plan, type Ref } from './core/types.ts';
 import { headingMarks, makePlan, mergeUp, parseLlm, prompts, rename, splitAt, unit } from './core/split.ts';
-import { books, delBook, getBook, getFile, getText, putBook, type Book } from './db.ts';
+import { books, getBook, getFile, getText, patchBooks, purge, putBook, type Book } from './db.ts';
 import type { Episode } from './core/types.ts';
 import { importFile, openPdf, outdated, reanalyze, renderPage, renderPart, retarget } from './importer.ts';
 import { hiddenNotes, noteBody } from './core/notes.ts';
 import { exportAll, importAll, save } from './backup.ts';
 import * as auto from './auto.ts';
+import { byTitle, cleanName, flip, folders, FOLDER_MAX, guess, shown, state } from './core/shelf.ts';
 import { snaps } from './db.ts';
 import { fitViewport } from './viewport.ts';
 import { installed, onInstallChange, promptInstall, splitStorage, way } from './install.ts';
@@ -22,6 +23,7 @@ function h(tag: string, props: Record<string, any> = {}, ...kids: Kids[]): HTMLE
   e.append(...(kids.flat(Infinity as 1) as Kid[]).filter(k => k != null && k !== false).map(k => typeof k === 'number' ? String(k) : k as Node | string)); return e;
 }
 const P: Record<string, string> = {
+  folder: 'M3 6h6l2 2h10v11H3z', trash: 'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13', minus: 'M6 12h12',
   share: 'M12 15V4M8.500 7.500L12 4l3.500 3.500M7 11H5v9h14v-9h-2', dots: 'M6 12h.01M12 12h.01M18 12h.01', add: 'M5 5h14v14H5zM12 9v6M9 12h6',
   copy: 'M9 9h11v11H9zM5 15H4V4h11v1', back: 'M15 5l-7 7 7 7', next: 'M9 5l7 7-7 7', plus: 'M12 5v14M5 12h14', lib: 'M5 4h4v16H5zM10 4h4v16h-4zM15.5 5l3.8-1 3 15-3.8 1z', gear: 'M12 9a3 3 0 100 6 3 3 0 000-6zM19 12l2-1.5-2-3.5-2.4 1a7 7 0 00-1.7-1L14.5 4h-5l-.4 3a7 7 0 00-1.7 1L5 7 3 10.500 5 12l-2 1.500L5 17l2.400-1a7 7 0 001.700 1l.4 3h5l.4-3a7 7 0 001.700-1l2.400 1 2-3.500z',
   list: 'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01', page: 'M6 3h9l4 4v14H6zM15 3v4h4', more: 'M12 6h.01M12 12h.01M12 18h.01', cut: 'M4 12h3M10.500 12h3M17 12h3M8 5l4 4 4-4M8 19l4-4 4 4', check: 'M5 12l5 5 9-10', x: 'M6 6l12 12M18 6L6 18', sort: 'M7 5v14M4 16l3 3 3-3M17 19V5M14 8l3-3 3 3',
@@ -32,7 +34,7 @@ const app = document.getElementById('app')!;
 const fmt = (n: number) => T.chars(n);
 const mins = (n: number, b: Book) => T.mins(Math.max(1, Math.round(n / (b.lang === 'en' ? 1150 : 600))));
 let toastT = 0, toastAt = 0;
-function toast(s: string, act?: [string, () => void], later?: () => void) { document.querySelector('.toast')?.remove(); const t = h('div', { class: 'toast', role: 'status' }, h('span', {}, s), act && h('button', { onclick: () => { t.remove(); act[1](); } }, act[0]), later && h('button', { class: 'lt', onclick: () => { t.remove(); later(); } }, T.later)); document.body.append(t); toastAt = Date.now(); clearTimeout(toastT); if (!act) toastT = window.setTimeout(() => t.remove(), 3500); }
+function toast(s: string, act?: [string, () => void], later?: () => void, ms = 0) { document.querySelector('.toast')?.remove(); const t = h('div', { class: 'toast', role: 'status' }, h('span', {}, s), act && h('button', { onclick: () => { t.remove(); act[1](); } }, act[0]), later && h('button', { class: 'lt', onclick: () => { t.remove(); later(); } }, T.later)); document.body.append(t); toastAt = Date.now(); clearTimeout(toastT); if (!act || ms) toastT = window.setTimeout(() => t.remove(), ms || 3500); }
 function sheet(title: string, ...body: Kid[]): { close: () => void; el: HTMLElement } {
   const back = document.activeElement as HTMLElement | null, close = () => { w.remove(); document.removeEventListener('keydown', esc); back?.focus?.({ preventScroll: true }); }, esc = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
   const el = h('div', { class: 'sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': title, tabIndex: -1 }, h('div', { class: 'sheet-h' }, h('h2', {}, title), ib('x', T.close, close)), h('div', { class: 'sheet-b' }, ...body));
@@ -61,7 +63,7 @@ const cover = (b: Book, cls = '') => h('div', { class: 'cover ' + cls }, b.cover
 const used = (u: string): string => ({ outline: T.mOutline, headings: T.mHeadings, length: T.mLength, llm: T.mLlm, manual: T.mManual } as Record<string, string>)[u] || u;
 
 /* ---------- 라우터 ---------- */
-let leave: (() => void) | null = null, tick = 0; const scrolls = new Map<string, number>(); let lastHash = '';
+let leave: (() => void) | null = null, tick = 0; const scrolls = new Map<string, number>(); let lastHash = '', home = '#/'; // home = 마지막으로 본 서재나 폴더
 const go = (x: string) => { location.hash = x; };
 async function route() {
   leave?.(); leave = null; if (lastHash) scrolls.set(lastHash, scrollY); const cur = location.hash || '#/'; lastHash = cur; const my = ++tick;
@@ -70,35 +72,121 @@ async function route() {
   try {
     if (v === 'b' && id) { const b = await getBook(id); if (b) el = x === 'edit' ? await viewEdit(b) : viewBook(b); }
     else if (v === 'r' && id) { const b = await getBook(id), t = b && await getText(id); if (b && t && b.plan.episodes[+x]) { if (my !== tick) return; viewReader(b, t, +x); return; } }
+    else if (v === 'f' && id) el = await viewLib(dirOf(cur));
     else if (v === 'settings') el = await viewSettings();
     if (!el) { if (v) { history.replaceState(null, '', '#/'); lastHash = '#/'; } el = await viewLib(); }
   } catch (e: any) { el = h('main', { class: 'pg' }, h('p', { class: 'empty' }, `${T.dbFail} ${e?.message || ''}`)); }
-  if (my !== tick) return; document.body.className = ''; app.replaceChildren(el); scrollTo(0, scrolls.get(lastHash) || 0); autoSoon();
-  if (el.classList.contains('lib')) firstTour();
+  if (my !== tick || !el) return; document.body.className = ''; app.replaceChildren(el); scrollTo(0, scrolls.get(lastHash) || 0); autoSoon();
+  if (el.classList.contains('lib')) { home = lastHash; firstTour(); coach(el); }
 }
 const tabs = (on: string) => h('nav', { class: 'tabs' }, h('a', { href: '#/', class: on === 'lib' ? 'on' : '' }, icon('lib'), T.library), h('a', { href: '#/settings', class: on === 'set' ? 'on' : '' }, icon('gear'), T.settings));
 
 /* ---------- 서재 ---------- */
-let filter = 0;
-async function viewLib() {
-  const all = (await books()).sort((a, b) => (b.opened || b.added) - (a.opened || a.added)), last = all.find(b => b.opened && b.pos);
-  const shown = all.filter(b => !filter || (filter === 1 ? pctRead(b) < 100 && b.opened : pctRead(b) === 100));
-  return h('main', { class: 'pg lib' }, h('header', { class: 'top' }, h('h1', { class: 'logo' }, T.app), h('button', { class: 'btn pri sm', onclick: pick }, icon('plus'), T.addBook)), installBar(), redoBar(all),
-    last && (() => { const i = epAt(last.plan, last.pos!.b), e = last.plan.episodes[i]; return h('a', { class: 'hero', href: `#/r/${last.id}/${i}` }, cover(last), h('div', { class: 'grow' }, h('small', {}, T.resume), h('strong', {}, last.title), h('span', { class: 'ep' }, `EP.${i + 1}`), h('span', { class: 'sub clip' }, e.title), h('div', { class: 'bar' }, h('i', { style: `width:${pctRead(last)}%` })))); })(),
-    all.length ? h('div', { class: 'chips' }, [T.all, T.reading, T.finished].map((t, i) => h('button', { class: i === filter ? 'on' : '', 'aria-pressed': String(i === filter), onclick: () => { filter = i; route(); } }, t))) : null,
-    all.length ? shown.length ? h('div', { class: 'grid' }, shown.map(b => h('a', { href: `#/b/${b.id}`, class: 'cell' }, cover(b), h('strong', { class: 'clip2' }, b.title), h('span', { class: 'sub' }, T.cell(b.plan.episodes.length, pctRead(b)))))) : h('p', { class: 'empty' }, T.noMatch)
-      : h('div', { class: 'empty' }, h('strong', {}, T.emptyTitle), h('p', {}, T.emptyBody, h('br'), T.emptyPrivate), h('button', { class: 'btn pri', onclick: pick }, T.addFirst), h('p', { class: 'sub' }, 'PDF · EPUB · DOCX · TXT')), tabs('lib'));
+const dirOf = (hash: string) => { const [, v, x] = hash.split('/'); if (v !== 'f' || !x) return ''; try { return decodeURIComponent(x); } catch { return ''; } }, dirHash = (d: string) => d ? `#/f/${encodeURIComponent(d)}` : '#/';
+const tabAt = new Map<string, number>(), HOLD = 420;
+let picking: (() => void) | null = null; // 선택 화면을 닫는 함수
+async function viewLib(dir = ''): Promise<HTMLElement | null> {
+  const all = await books(); if (dir && !all.some(b => b.folder === dir)) return null;
+  const pct = new Map(all.map(b => [b.id, pctRead(b)])), byId = new Map(all.map(b => [b.id, b])), last = [...all].sort((a, b) => b.opened - a.opened).find(b => b.opened && b.pos), dirs = dir ? [] : folders(all);
+  let tab = tabAt.get(dir) || 0, sel: Set<string> | null = null;
+  const list = () => shown(all, dir, tab, b => pct.get(b.id) === 100), scope = () => (!dir && !tab ? all : list()).map(b => b.id), inside = (d: string) => shown(all, d, 0, () => false);
+
+  /* 칸은 한 번만 만들고 상태만 바꿔서, 고를 때 표지가 깜빡이지 않게 한다 */
+  const ring = () => h('span', { class: 'ck', 'aria-hidden': 'true' }), setRing = (e: Element, s: number) => { e.className = 'ck' + (s ? ' f' : ''); e.replaceChildren(...(s ? [icon(s === 2 ? 'check' : 'minus')] : [])); };
+  type Cell = { el: HTMLElement; ck: HTMLElement; sub: HTMLElement; ids: string[]; dir?: string };
+  const cell = (art: Node, title: string, ids: string[], d?: string): Cell => { const ck = ring(), sub = h('span', { class: 'sub clip' }), el = h('button', { class: 'cell', onclick: () => tap(c) }, art, ck, h('strong', { class: 'clip2' }, title), sub), c: Cell = { el, ck, sub, ids, dir: d }; return c; };
+  const books_ = new Map(all.map(b => [b.id, cell(cover(b), b.title, [b.id])])), folds = dirs.map(d => { const l = inside(d); return cell(h('div', { class: 'cover fold' }, l.slice(0, 4).map(b => b.cover ? h('img', { src: b.cover, alt: '' }) : h('i')), Array.from({ length: Math.max(0, 4 - l.length) }, () => h('i'))), d, l.map(b => b.id), d); });
+  const cellOf = new Map([...books_.values(), ...folds].map(c => [c.el, c]));
+  const tap = (c: Cell) => { if (sel) { flip(c.ids, sel); paint(); } else go(c.dir ? dirHash(c.dir) : `#/b/${c.ids[0]}`); };
+
+  const head = h('header', { class: 'top' }), grid = h('div', { class: 'grid' }), foot = h('div'), chips = h('div', { class: 'chips' }), tip = h('div', { class: 'tip', role: 'status' });
+  const master = ring(), count = h('span', { 'aria-live': 'polite' }), allBtn = h('button', { class: 'allb', role: 'checkbox', onclick: () => { flip(scope(), sel!); paint(); } }, master, count);
+  const pre = h('div', {}, !dir && [installBar(), redoBar(all)], !dir && last && (() => { const i = epAt(last.plan, last.pos!.b), e = last.plan.episodes[i]; return h('a', { class: 'hero', href: `#/r/${last.id}/${i}` }, cover(last), h('div', { class: 'grow' }, h('small', {}, T.resume), h('strong', {}, last.title), h('span', { class: 'ep' }, `EP.${i + 1}`), h('span', { class: 'sub clip' }, e.title), h('div', { class: 'bar' }, h('i', { style: `width:${pct.get(last.id)}%` })))); })());
+  /** 고른 상태만 다시 그린다 */
+  const paint = () => {
+    for (const c of cellOf.values()) {
+      const s = sel ? state(c.ids, sel) : 0, n = sel && c.dir ? c.ids.filter(i => sel!.has(i)).length : 0, b = byId.get(c.ids[0])!; c.el.classList.toggle('sel', s > 0); setRing(c.ck, s);
+      if (sel) { c.el.setAttribute('role', 'checkbox'); c.el.setAttribute('aria-checked', ['false', 'mixed', 'true'][s]); } else { c.el.removeAttribute('role'); c.el.removeAttribute('aria-checked'); }
+      c.sub.textContent = c.dir ? n ? T.someOf(n, c.ids.length) : T.books(c.ids.length) : T.cell(b.plan.episodes.length, pct.get(b.id)!) + (tab && !dir && b.folder ? ` · ${b.folder}` : '');
+    }
+    if (sel) { const s = state(scope(), sel); setRing(master, s); allBtn.setAttribute('aria-checked', ['false', 'mixed', 'true'][s]); allBtn.setAttribute('aria-label', T.pickAll(sel.size)); count.textContent = T.picked(sel.size); }
+  };
+  const draw = () => {
+    root.classList.toggle('picking', !!sel); pre.inert = !!sel;
+    head.replaceChildren(...(sel ? [allBtn, h('button', { class: 'btn sm', onclick: () => end() }, T.cancel)] : dir ? [ib('back', T.toLibrary, () => go('#/')), h('h1', { class: 'grow clip' }, dir), ib('more', T.folderMenu, () => folderMenu(dir, all.filter(b => b.folder === dir)))] : [h('h1', { class: 'logo' }, T.app), h('button', { class: 'btn pri sm', onclick: pick }, icon('plus'), T.addBook)]));
+    chips.replaceChildren(...[T.byTitle, T.byRecent, T.finished].map((t, i) => h('button', { class: i === tab ? 'on' : '', 'aria-pressed': String(i === tab), onclick: () => { tab = i; tabAt.set(dir, i); sel?.clear(); draw(); } }, t)));
+    const l = list(), c = [...(!dir && !tab ? folds : []), ...l.map(b => books_.get(b.id)!)]; grid.replaceChildren(...(c.length ? c.map(x => x.el) : [h('p', { class: 'empty' }, tab === 1 ? T.noRecent : T.noFinished)]));
+    const chosen = () => { const x = all.filter(b => sel!.has(b.id)).sort(byTitle); if (!x.length) toast(T.pickFirst); return x; };
+    foot.replaceChildren(sel ? h('nav', { class: 'tabs' }, h('button', { onclick: () => { const x = chosen(); if (x.length) moveSheet(x, dirs.length ? dirs : folders(all), dir); } }, icon('folder'), T.moveTo), h('button', { class: 'red', onclick: async () => { const x = chosen(); if (x.length && await ask(T.delBooks(x.length), names(x), T.del, true)) await remove(x); } }, icon('trash'), T.del)) : tabs('lib'));
+    paint();
+  };
+  const begin = (c: Cell) => { sel = new Set(c.ids); picking = () => end(); flag('nohold', true); document.querySelector('.toast.coach')?.remove(); draw(); }, end = () => { if (!sel) return; sel = null; picking = null; draw(); };
+  const root = h('main', { class: 'pg lib' }, head, pre, all.length ? [chips, grid] : h('div', { class: 'empty' }, h('strong', {}, T.emptyTitle), h('p', {}, T.emptyBody, h('br'), T.emptyPrivate), h('button', { class: 'btn pri', onclick: pick }, T.addFirst), h('p', { class: 'sub' }, 'PDF · EPUB · DOCX · TXT')), foot, tip);
+  draw(); holdDrag(root, grid, { cell: e => cellOf.get(e), idle: () => !sel, canDrag: c => !dir && !tab && !c.dir, tip: s => { tip.textContent = s; }, begin,
+    label: (c, o) => !o ? T.dropOn : o.dir ? T.dropInto(o.dir) : T.dropNew(byId.get(o.ids[0])!.title),
+    drop: (c, o) => { flag('nohold', true); const a = byId.get(c.ids[0])!; if (o.dir) moveBooks([a], o.dir); else { const two = [byId.get(o.ids[0])!, a], s = sheet(T.newFolder, h('p', { class: 'sub' }, two.map(b => b.title).join(' + ')), nameForm(guess(two.map(b => b.title)), T.make, d => { s.close(); moveBooks(two, d); })); const i = s.el.querySelector('input')!; i.focus({ preventScroll: true }); i.select(); } } });
+  leave = () => { picking = null; }; return root;
+}
+/** 꾹 누르기와 끌기. 누른 채 떠오른 다음 그대로 놓으면 선택, 다른 칸 위에 놓으면 폴더. 떠오르기 전에 움직이면 보통 스크롤이다 */
+function holdDrag<C extends { el: HTMLElement; dir?: string }>(root: HTMLElement, grid: HTMLElement, o: { cell: (e: HTMLElement) => C | undefined; idle: () => boolean; canDrag: (c: C) => boolean; tip: (s: string) => void; begin: (c: C) => void; label: (c: C, over: C | null) => string; drop: (c: C, over: C) => void }) {
+  let src: C | null = null, up = false, ghost: HTMLElement | null = null, over: C | null = null, t = 0, eat = false, x0 = 0, y0 = 0, x = 0, y = 0, pid = 0, raf = 0;
+  const at = (n: Element | null) => { const e = n?.closest<HTMLElement>('.cell'); return e && grid.contains(e) ? o.cell(e) || null : null; };
+  const clear = () => { clearTimeout(t); cancelAnimationFrame(raf); ghost?.remove(); src?.el.classList.remove('lift', 'gone'); over?.el.classList.remove('over'); if (up) o.tip(''); src = over = ghost = null; up = false; };
+  const move = () => { // 손가락 아래의 칸을 찾는다. 자동 스크롤 중에도 부른다
+    if (!ghost || !src) return; ghost.style.transform = `translate(${x - ghost.offsetWidth / 2}px,${y - ghost.offsetHeight * 0.7}px)`;
+    const n = at(document.elementFromPoint(x, y)), to = n && n !== src ? n : null; if (to !== over) { over?.el.classList.remove('over'); to?.el.classList.add('over'); over = to; } o.tip(o.label(src, over));
+  };
+  const roll = () => { const top = 130, bot = innerHeight - 130, v = y < top ? y - top : y > bot ? y - bot : 0; if (v) { scrollBy(0, Math.max(-14, Math.min(14, v / 6))); move(); } raf = requestAnimationFrame(roll); };
+  root.addEventListener('pointerdown', e => {
+    eat = false; if (src || !e.isPrimary) { clear(); return; } const c = at(e.target as Element); if (!c || e.button || !o.idle() || busy) return;
+    src = c; pid = e.pointerId; x = x0 = e.clientX; y = y0 = e.clientY;
+    t = window.setTimeout(() => { up = eat = true; c.el.classList.add('lift'); if (e.pointerType === 'mouse') try { c.el.setPointerCapture(pid); } catch { /* 이미 뗐으면 무시 */ } navigator.vibrate?.(10); o.tip(o.canDrag(c) ? T.holdBoth : T.holdPick); }, HOLD);
+  });
+  root.addEventListener('pointermove', e => {
+    if (!src || e.pointerId !== pid) return; x = e.clientX; y = e.clientY; const far = Math.hypot(x - x0, y - y0) > 10; if (!up) { if (far) clear(); return; }
+    if (!ghost) { if (!far || !o.canDrag(src)) return; const r = src.el.firstElementChild!.getBoundingClientRect(); ghost = h('div', { class: 'ghost', style: `width:${r.width}px`, 'aria-hidden': 'true' }, src.el.firstElementChild!.cloneNode(true)); root.append(ghost); src.el.classList.remove('lift'); src.el.classList.add('gone'); raf = requestAnimationFrame(roll); }
+    move();
+  });
+  root.addEventListener('pointerup', e => { if (!src || e.pointerId !== pid) return; const c = src, g = ghost, to = over, was = up; clear(); if (!was) return; if (!g) o.begin(c); else if (to) o.drop(c, to); });
+  root.addEventListener('pointercancel', clear);
+  root.addEventListener('touchmove', e => { if (up && e.cancelable) e.preventDefault(); }, { passive: false });
+  root.addEventListener('contextmenu', e => { const c = at(e.target as Element); if (!c) return; e.preventDefault(); if (!src && !eat && o.idle()) o.begin(c); }); // 오른쪽 클릭이나 메뉴 키로도 선택한다
+  root.addEventListener('click', e => { if (eat && e.detail) { e.stopPropagation(); e.preventDefault(); } eat = false; }, true);
+  root.addEventListener('dragstart', e => e.preventDefault());
+}
+addEventListener('keydown', e => { if (e.key === 'Escape' && picking && !document.querySelector('.dim')) picking(); });
+/** 꾹 누르기는 화면만 봐서는 알기 어려우므로 책이 두 권 이상일 때 한 번 알린다 */
+function coach(el: HTMLElement) { if (flag('nohold') || el.querySelectorAll('.grid .cell').length < 2) return; setTimeout(() => { if (!el.isConnected || busy || document.querySelector('.dim,.toast') || el.classList.contains('picking')) return; toast(T.holdTip, [T.gotIt, () => flag('nohold', true)]); document.querySelector('.toast')?.classList.add('coach'); }, 900); }
+const names = (l: Book[]) => { const t = l.slice(0, 8).map(b => b.title).join(', '); return `${l.length > 8 ? T.andMore(t, l.length - 8) : t}. ${T.undoSoon}`; };
+const UNDO = 7000;
+async function remove(l: Book[], then?: () => void) {
+  const ids = l.map(b => b.id); await patchBooks(ids, b => { b.gone = Date.now(); }); then ? then() : await route();
+  toast(T.deleted(l.length), [T.undo, async () => { await patchBooks(ids, b => { delete b.gone; }); await route(); }], undefined, UNDO); setTimeout(() => purge(UNDO), UNDO + 1000);
+}
+async function moveBooks(l: Book[], to: string) {
+  const old = new Map(l.map(b => [b.id, b.folder])), ids = l.map(b => b.id), put = (f: (id: string) => string | undefined) => patchBooks(ids, b => { const d = f(b.id); if (d) b.folder = d; else delete b.folder; });
+  await put(() => to); await route(); toast(to ? T.movedTo(l.length, to) : T.movedOut(l.length), [T.undo, async () => { await put(id => old.get(id)); await route(); }], undefined, UNDO);
+}
+function nameForm(value: string, label: string, ok: (name: string) => void) {
+  const err = h('span', { class: 'err', id: 'fe', 'aria-live': 'polite' }), i = h('input', { value, maxLength: FOLDER_MAX, placeholder: T.folderEx, 'aria-describedby': 'fe', enterKeyHint: 'done', oninput: () => { err.textContent = ''; } }) as HTMLInputElement;
+  return h('form', { class: 'nf', onsubmit: (e: Event) => { e.preventDefault(); const n = cleanName(i.value); if (!n) { err.textContent = T.folderNeed; i.focus(); return; } ok(n); } }, h('label', {}, T.folderName, i), err, h('button', { class: 'btn pri', type: 'submit' }, label));
+}
+function moveSheet(l: Book[], dirs: string[], dir: string) {
+  const s = sheet(T.moveWhere(l.length), ...dirs.filter(d => d !== dir).map(d => h('button', { class: 'btn left', onclick: () => { s.close(); moveBooks(l, d); } }, icon('folder'), h('span', { class: 'clip' }, d))), l.some(b => b.folder) && h('button', { class: 'btn left', onclick: () => { s.close(); moveBooks(l, ''); } }, icon('x'), T.takeOut), h('h3', {}, T.newFolder), nameForm(l.length > 1 ? guess(l.map(b => b.title)) : '', T.makeMove, d => { s.close(); moveBooks(l, d); }));
+}
+function folderMenu(dir: string, l: Book[]) {
+  const s = sheet(dir, nameForm(dir, T.renameFolder, async d => { s.close(); if (d === dir) return; await patchBooks(l.map(b => b.id), b => { b.folder = d; }); history.replaceState(null, '', dirHash(d)); await route(); }), h('button', { class: 'btn', onclick: () => { s.close(); pick(); } }, icon('plus'), T.addHere), h('button', { class: 'btn', onclick: () => { s.close(); moveBooks(l, ''); } }, T.unfold));
 }
 function chooseFile(accept: string, multi: boolean, cb: (f: File[]) => void) { const i = h('input', { type: 'file', accept, multiple: multi, style: 'display:none' }) as HTMLInputElement; i.addEventListener('change', () => { const f = [...i.files || []]; i.remove(); if (f.length) cb(f); }); document.body.append(i); i.click(); }
 const pick = () => chooseFile('.pdf,.epub,.docx,.txt,application/pdf,application/epub+zip', true, doImport);
 let busy = false;
 async function doImport(fs: File[]) {
   if (busy) return; busy = true; const msg = h('p', {}, T.preparing), bar = h('i', { style: 'width:0' }), w = h('div', { class: 'dim busy', role: 'status' }, h('div', { class: 'card' }, h('div', { class: 'sub clip nm' }), msg, h('div', { class: 'bar' }, bar))); document.body.append(w);
-  let ok: Book | null = null; const errs: string[] = [];
-  for (const f of fs) { w.querySelector('.nm')!.textContent = f.name; try { const r = await importFile(f, cfg.target, (s, p) => { msg.textContent = s; if (p !== undefined) bar.style.width = p * 100 + '%'; }); ok = r.book; if (fs.length === 1) toast(r.redone ? T.redone : r.dup ? T.dup : T.splitDone(r.book.plan.episodes.length, used(r.book.plan.used))); } catch (e: any) { errs.push(`${f.name}: ${e.name === 'QuotaExceededError' ? T.noSpace : e.message}`); } }
+  let ok: Book | null = null, fresh = 0, dup = 0; const errs: string[] = [], dir = dirOf(location.hash);
+  for (const [k, f] of fs.entries()) { w.querySelector('.nm')!.textContent = `${fs.length > 1 ? `${k + 1}/${fs.length} ` : ''}${f.name}`; bar.style.width = '0'; try { const r = await importFile(f, cfg.target, (s, p) => { msg.textContent = s; if (p !== undefined) bar.style.width = p * 100 + '%'; }, dir); ok = r.book; r.dup ? dup++ : fresh++; if (fs.length === 1) toast(r.redone ? T.redone : r.dup ? T.dup : T.splitDone(r.book.plan.episodes.length, used(r.book.plan.used))); } catch (e: any) { errs.push(`${f.name}: ${e.name === 'QuotaExceededError' ? T.noSpace : e.message}`); } }
   w.remove(); busy = false; navigator.storage?.persist?.().catch(() => {});
   if (fs.length === 1 && ok) go(`#/b/${ok.id}`); else await route();
-  if (errs.length) sheet(T.addFailed, ...errs.map(e => h('p', { class: 'sub' }, e))); else if (fs.length > 1) toast(T.added(fs.length));
+  if (errs.length) sheet(T.addFailed, fs.length > 1 && h('p', {}, T.added(fresh, dup)), ...errs.map(e => h('p', { class: 'sub' }, e))); else if (fs.length > 1) toast(T.added(fresh, dup));
 }
 
 /* ---------- 다시 분석 ---------- */
@@ -120,8 +208,8 @@ function viewBook(b: Book) {
   const eps = b.plan.episodes, cur = b.pos ? epAt(b.plan, b.pos.b) : -1, list = h('ol', { class: 'eps' });
   const fill = () => list.replaceChildren(...(cfg.desc ? [...eps.keys()].reverse() : [...eps.keys()]).map(i => { const e = eps[i], rd = isRead(b, e); return h('li', {}, h('a', { href: `#/r/${b.id}/${i}`, class: (rd ? 'rd ' : '') + (i === cur ? 'cur' : ''), 'aria-current': i === cur ? 'true' : null }, h('span', { class: 'ep' }, `EP.${i + 1}`), h('span', { class: 'grow' }, h('strong', { class: 'clip2' }, e.title), h('span', { class: 'sub' }, `${fmt(e.chars)} · ${mins(e.chars, b)}`)), i === cur ? h('em', {}, T.reading) : rd ? h('em', { class: 'ok', 'aria-label': T.read }, icon('check')) : null)); }));
   fill(); const srt = h('button', { class: 'txt', onclick: () => { setCfg({ desc: !cfg.desc }); lab.textContent = cfg.desc ? T.latestFirst : T.oldestFirst; fill(); } }, icon('sort')), lab = h('span', {}, cfg.desc ? T.latestFirst : T.oldestFirst); srt.append(lab);
-  const menu = () => { const ti = h('input', { value: b.title, 'aria-label': T.title }) as HTMLInputElement, au = h('input', { value: b.author, 'aria-label': T.author, placeholder: T.author }) as HTMLInputElement; const s = sheet(T.bookInfo, h('label', {}, T.title, ti), h('label', {}, T.author, au), h('button', { class: 'btn pri', onclick: async () => { b.title = ti.value.trim() || b.title; b.author = au.value.trim(); await putBook(b); s.close(); route(); } }, T.save), h('button', { class: 'btn', onclick: () => { s.close(); redo([b]); } }, T.redoText), h('button', { class: 'btn', onclick: async () => { s.close(); if (await ask(T.clearRead, T.clearReadBody, T.clear)) { b.read = []; b.pos = null; await putBook(b); route(); } } }, T.clearRead), h('button', { class: 'btn danger', onclick: async () => { s.close(); if (await ask(T.delBook, T.delBody(b.title), T.del, true)) { await delBook(b.id); go('#/'); } } }, T.delBook)); };
-  return h('main', { class: 'pg book' }, h('header', { class: 'top flo' }, ib('back', T.toLibrary, () => go('#/')), h('span', { class: 'grow' }), ib('more', T.bookMenu, menu)),
+  const menu = () => { const ti = h('input', { value: b.title, 'aria-label': T.title }) as HTMLInputElement, au = h('input', { value: b.author, 'aria-label': T.author, placeholder: T.author }) as HTMLInputElement; const s = sheet(T.bookInfo, h('label', {}, T.title, ti), h('label', {}, T.author, au), h('button', { class: 'btn pri', onclick: async () => { b.title = ti.value.trim() || b.title; b.author = au.value.trim(); await putBook(b); s.close(); route(); } }, T.save), h('button', { class: 'btn', onclick: () => { s.close(); redo([b]); } }, T.redoText), h('button', { class: 'btn', onclick: async () => { s.close(); if (await ask(T.clearRead, T.clearReadBody, T.clear)) { b.read = []; b.pos = null; await putBook(b); route(); } } }, T.clearRead), h('button', { class: 'btn danger', onclick: async () => { s.close(); if (await ask(T.delBook, names([b]), T.del, true)) await remove([b], () => go(home)); } }, T.delBook)); };
+  return h('main', { class: 'pg book' }, h('header', { class: 'top flo' }, ib('back', T.toLibrary, () => go(home)), h('span', { class: 'grow' }), ib('more', T.bookMenu, menu)),
     h('section', { class: 'bh' }, b.cover && h('div', { class: 'bg', style: `background-image:url("${b.cover}")` }), cover(b, 'lg'), h('div', { class: 'grow' }, h('h1', {}, b.title), b.author && h('p', {}, b.author), h('p', { class: 'sub' }, T.bookSum(eps.length, fmt(b.chars))), h('p', { class: 'sub' }, T.total(mins(b.chars, b))), h('div', { class: 'tags' }, h('span', {}, b.kind.toUpperCase()), b.pages ? h('span', {}, T.pages(b.pages)) : null, h('span', {}, used(b.plan.used))))),
     outdated(b) && h('div', { class: 'inst' }, h('span', { class: 'grow' }, h('strong', {}, T.newMethod), h('span', { class: 'sub' }, T.news)), h('button', { class: 'btn pri sm', onclick: () => redo([b]) }, T.redo)),
     !outdated(b) && b.plan.rev !== 2 && !/manual|llm/.test(b.plan.used) && !flag('nosplit' + b.id) && (() => { const el = h('div', { class: 'inst' }, h('span', { class: 'grow' }, h('strong', {}, T.newSplit), h('span', { class: 'sub' }, T.newSplitBody)), h('button', { class: 'btn pri sm', onclick: async () => { const blocks = await getText(b.id); if (!blocks) return; b.plan = makePlan({ blocks, outline: b.outline }, b.plan.method, retarget(b.plan.target, b.lang), b.plan.depth); await putBook(b); await route(); toast(T.splitDone(b.plan.episodes.length, used(b.plan.used))); } }, T.resplit), ib('x', T.hideNotice, () => { flag('nosplit' + b.id, true); el.remove(); })); return el; })(),
@@ -289,7 +377,7 @@ function tour(first = false) {
   const steps = (): Step[] => [
     { t: T.t1, b: () => [first && langPicker(() => { s.close(); route().then(() => tour(true)); }), rows(['EP.1', `${T.demo} (1/3)`], ['EP.2', `${T.demo} (2/3)`], ['EP.3', `${T.demo} (3/3)`]), h('p', {}, T.t1b), h('p', { class: 'sub' }, T.t1c)] },
     ...(installed() ? [] : [{ t: T.t2, b: () => way() === 'prompt' ? [h('p', {}, T.t2b), h('button', { class: 'btn pri', onclick: async () => { const ok = await promptInstall(); draw(); if (ok) toast(T.installed); } }, T.t2c)] : installed() ? [h('p', {}, T.t2d)] : guide() } as Step]),
-    { t: T.t3, b: () => [h('ol', { class: 'steps' }, [T.t3a, T.t3b, T.t3c].map(s => h('li', {}, h('span', {}, s)))), h('p', { class: 'sub' }, T.t3d)] },
+    { t: T.t3, b: () => [h('ol', { class: 'steps' }, [T.t3a, T.t3b, T.t3c, T.holdTip].map(s => h('li', {}, h('span', {}, s)))), h('p', { class: 'sub' }, T.t3d)] },
     { t: T.t4, b: () => [h('ol', { class: 'steps' }, [T.t4a, T.t4b, T.t4c].map(s => h('li', {}, h('span', {}, rich(s))))), h('p', { class: 'sub' }, T.t4d)] },
     { t: T.t5, b: () => [h('p', {}, T.t5a), h('p', { class: 'sub' }, auto.canFolder() ? T.t5b : T.t5c)] },
   ];
@@ -322,7 +410,7 @@ async function autoCard() {
 }
 
 fitViewport(); addEventListener('hashchange', route); history.scrollRestoration = 'manual';
-initLang(async () => (await books()).length > 0).then(route);
+purge(30000).catch(() => {}); initLang(async () => (await books()).length > 0).then(route);
 addEventListener('dragover', e => e.preventDefault()); addEventListener('drop', e => { e.preventDefault(); const f = [...e.dataTransfer?.files || []]; if (f.length) doImport(f); });
 if ('serviceWorker' in navigator && import.meta.env.PROD) navigator.serviceWorker.register('./sw.js').then(r => {
   const ask = (w: ServiceWorker) => toast(T.newVersion, [T.apply, () => { navigator.serviceWorker.addEventListener('controllerchange', () => location.reload(), { once: true }); w.postMessage('skip'); }]);

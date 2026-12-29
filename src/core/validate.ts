@@ -1,4 +1,5 @@
 import type { Block, BlockType, Ref, Episode, Mark, Method, Plan } from './types.ts';
+import { cleanName } from './shelf.ts';
 import { T } from '../i18n/index.ts';
 import type { Book } from '../db.ts';
 // 백업 파일은 외부 입력이므로 모든 값을 검사하고, 아는 항목만 새로 만들어 담는다.
@@ -37,6 +38,7 @@ export function cleanBook(v: any, blocks: Block[]): Book | null {
     id: v.id, title: str(v.title) || T.untitled, author: str(v.author), kind: /^(pdf|epub|docx|txt)$/.test(v.kind) ? v.kind : 'txt', pages: isInt(v.pages) ? v.pages : 0, chars: num(v.chars), added: num(v.added, Date.now()), opened: num(v.opened),
     ...(typeof v.cover === 'string' && /^data:image\/(jpeg|png|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$/.test(v.cover) ? { cover: v.cover } : {}),
     outline, plan: { method, used, target: Math.min(36000, Math.max(1500, num(p.target, 5000))), depth: isInt(p.depth) ? p.depth : 0, episodes, ...(p.rev === 2 ? { rev: 2 } : {}) },
+    ...(cleanName(str(v.folder)) ? { folder: cleanName(str(v.folder)) } : {}),
     ...(isInt(v.ver) ? { ver: v.ver } : {}), ...(v.lang === 'ko' || v.lang === 'en' ? { lang: v.lang } : {}),
     pos: v.pos && isInt(v.pos.b) && v.pos.b < n ? { b: v.pos.b, f: Math.min(1, num(v.pos.f)) } : null,
     read: arr(v.read).filter(r => Array.isArray(r) && isInt(r[0]) && isInt(r[1]) && r[0] < r[1] && r[1] <= n).map(r => [r[0], r[1]]), warnings: arr(v.warnings).filter(w => typeof w === 'string').map(w => str(w)), file: false,
