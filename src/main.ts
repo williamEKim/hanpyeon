@@ -9,6 +9,7 @@ import { hiddenNotes, noteBody } from './core/notes.ts';
 import { exportAll, importAll, save } from './backup.ts';
 import * as auto from './auto.ts';
 import { byTitle, cleanName, flip, folders, FOLDER_MAX, freeName, guess, shown, state } from './core/shelf.ts';
+import { canListen, listener, offsetIn, rangeIn, voices } from './listen.ts';
 import { ink, LEVELS, PAPER, pick as inkOf } from './core/ink.ts';
 import { snaps } from './db.ts';
 import { fitViewport } from './viewport.ts';
@@ -24,6 +25,7 @@ function h(tag: string, props: Record<string, any> = {}, ...kids: Kids[]): HTMLE
   e.append(...(kids.flat(Infinity as 1) as Kid[]).filter(k => k != null && k !== false).map(k => typeof k === 'number' ? String(k) : k as Node | string)); return e;
 }
 const P: Record<string, string> = {
+  phones: 'M4 14v-2a8 8 0 0116 0v2M4 14h4v6H5a1 1 0 01-1-1zM20 14h-4v6h3a1 1 0 001-1z', play: 'M8 5l11 7-11 7z', pause: 'M9 5v14M15 5v14', prevS: 'M18 6l-9 6 9 6zM6 6v12', nextS: 'M6 6l9 6-9 6zM18 6v12',
   down: 'M6 9l6 6 6-6', folder: 'M3 6h6l2 2h10v11H3z', trash: 'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13', minus: 'M6 12h12',
   share: 'M12 15V4M8.500 7.500L12 4l3.500 3.500M7 11H5v9h14v-9h-2', dots: 'M6 12h.01M12 12h.01M18 12h.01', add: 'M5 5h14v14H5zM12 9v6M9 12h6',
   copy: 'M9 9h11v11H9zM5 15H4V4h11v1', back: 'M15 5l-7 7 7 7', next: 'M9 5l7 7-7 7', plus: 'M12 5v14M5 12h14', gear: 'M12 9a3 3 0 100 6 3 3 0 000-6zM19 12l2-1.5-2-3.5-2.4 1a7 7 0 00-1.7-1L14.5 4h-5l-.4 3a7 7 0 00-1.7 1L5 7 3 10.500 5 12l-2 1.500L5 17l2.400-1a7 7 0 001.700 1l.4 3h5l.4-3a7 7 0 001.700-1l2.400 1 2-3.500z',
@@ -58,7 +60,7 @@ for (const e of ['resize', 'scroll']) window.visualViewport?.addEventListener(e,
 function ask(title: string, text: string, ok: string, danger = false): Promise<boolean> { return new Promise(r => { const s = sheet(title, h('p', { class: 'sub' }, text), h('div', { class: 'row2' }, h('button', { class: 'btn', onclick: () => { s.close(); r(false); } }, T.cancel), h('button', { class: 'btn ' + (danger ? 'danger' : 'pri'), onclick: () => { s.close(); r(true); } }, ok))); }); }
 
 /* ---------- 설정 ---------- */
-const DEF = { font: 'pretendard', size: 18, lh: 1.85, pad: 22, gap: 0.9, indent: false, just: false, theme: 'dark', target: 5000, desc: false, notes: false, flow: true, ai: false, ink: {} as Record<string, [number, number]> };
+const DEF = { font: 'pretendard', size: 18, lh: 1.85, pad: 22, gap: 0.9, indent: false, just: false, theme: 'dark', target: 5000, desc: false, notes: false, flow: true, ai: false, ink: {} as Record<string, [number, number]>, rate: 1, pitch: 3, voice: {} as Record<string, string> };
 type Cfg = typeof DEF; let cfg: Cfg = { ...DEF };
 try { cfg = { ...DEF, ...JSON.parse(localStorage.getItem('cfg') || '{}') }; } catch { /* 기본값 사용 */ }
 const setCfg = (p: Partial<Cfg>) => { cfg = { ...cfg, ...p }; try { localStorage.setItem('cfg', JSON.stringify(cfg)); } catch { /* 저장 불가 */ } paint(); };
@@ -287,6 +289,7 @@ async function picture(b: Book, x: Block, width: number): Promise<HTMLElement> {
   const { readPicture } = await import('./core/others.ts'), blob = readPicture(fileCache.buf, x.src!); if (!blob) throw new Error('NOFILE');
   const url = URL.createObjectURL(blob), im = h('img', { alt: '' }) as HTMLImageElement; im.src = url; try { await im.decode(); } finally { URL.revokeObjectURL(url); } return im;
 }
+let autoListen = '', sleepAt = 0, sleepEp = false; // 다음 회차로 넘어가도 이어서 읽는다
 function viewReader(b: Book, blocks: Block[], i: number) {
   const eps = b.plan.episodes; let e = eps[i], art!: HTMLElement; document.body.className = 'reading';
   const nodes: [number, HTMLElement][] = [], linked = hiddenNotes(blocks); let dead = false;
@@ -315,14 +318,44 @@ function viewReader(b: Book, blocks: Block[], i: number) {
     for (let k = skip; k < x0.end; k++) { const x = blocks[k]; if (hideNotes && linked.has(k) || x.t === 'break' && (k === skip || k === x0.end - 1)) continue; const n = x.t === 'img' ? pic(x) : x.t === 'code' ? codeBox(x) : h(x.t === 'h' ? 'h3' : 'p', { class: x.t === 'quote' ? 'note' : x.t }, text(x)); nodes.push([k, n]); a.append(n); }
     a.addEventListener('click', tap); const el = h('section', {}, secs.length > 0 && h('p', { class: 'sub ends' }, T.epEnd(j)), h('div', { class: 'rh' }, h('span', {}, `EP.${j + 1}`), h('h1', {}, x0.title)), a); secs.push({ i: j, e: x0, art: a, el }); return el;
   };
-  const tap = () => { if (String(getSelection())) return; clearTimeout(hide); ui(!document.body.classList.contains('ui')); };
+  const tap = (ev: Event) => { if (String(getSelection())) return; if (ear) { const m = ev as MouseEvent, q = nodes.findIndex(x => x[1].contains(m.target as Node)); if (q >= 0 && part(q)) { touched = 0; ear.from(q, ear.index(q, offsetIn(nodes[q][1], m.clientX, m.clientY)), true); } return; } clearTimeout(hide); ui(!document.body.classList.contains('ui')); };
   const nav = (d: number) => { const j = i + d; if (j < 0) return toast(T.isFirst); if (j >= eps.length) return toast(T.isLast); if (d > 0) done(); target = j; location.replace(`#/r/${b.id}/${j}`); };
   let target = -1;
   const bar = h('i', {}), pctEl = h('b', { class: 'pct' }, '0%');
   const tt = h('strong', { class: 'clip' }), ts = h('span', { class: 'sub clip' }), pv = h('button', { onclick: () => nav(-1) }, icon('back'), T.prev) as HTMLButtonElement, nx = h('button', { onclick: () => nav(1) }, T.next, icon('next')) as HTMLButtonElement;
-  const top = h('header', { class: 'rt' }, ib('back', T.toEpisodes, () => { flush(); location.replace(`#/b/${b.id}`); }), h('div', { class: 'grow' }, tt, ts), b.file && ib('page', T.original, () => original()));
-  const bot = h('footer', { class: 'rb' }, h('div', { class: 'bar' }, bar), h('div', { class: 'rbn' }, pv, h('button', { onclick: toc }, icon('list'), T.list), h('button', { onclick: opts }, icon('gear'), T.settings), nx));
+  const top = h('header', { class: 'rt' }, ib('back', T.toEpisodes, () => { flush(); location.replace(`#/b/${b.id}`); }), h('div', { class: 'grow' }, tt, ts), canListen && ib('phones', T.listen, () => listen()), b.file && ib('page', T.original, () => original()));
+  const deck = h('div', { class: 'deck', role: 'group', 'aria-label': T.listen }), bot = h('footer', { class: 'rb' }, h('div', { class: 'bar' }, bar), deck, h('div', { class: 'rbn' }, pv, h('button', { onclick: toc }, icon('list'), T.list), h('button', { onclick: opts }, icon('gear'), T.settings), nx));
   const end = h('section', { class: 'fin' }), tail = () => { const l = secs.at(-1)!.i; end.replaceChildren(h('p', { class: 'sub' }, T.epEnd(l + 1)), l < eps.length - 1 ? h('button', { class: 'btn pri nx', onclick: () => jump(l + 1) }, h('span', { class: 'grow' }, h('small', {}, T.nextEp(l + 2)), h('strong', { class: 'clip' }, eps[l + 1].title)), icon('next')) : h('p', {}, T.isLast), h('button', { class: 'btn', onclick: () => { flush(); location.replace(`#/b/${b.id}`); } }, T.episodes)); };
+  /* ---------- 듣기 ---------- */
+  let ear: ReturnType<typeof listener> | null = null, touched = 0; const lang = b.lang || 'ko', HL = 'say', css = (globalThis as any).CSS, Hi = (globalThis as any).Highlight;
+  const part = (k: number) => { const n = nodes[k]; if (!n) return undefined; const x = blocks[n[0]]; return x.t === 'img' || x.t === 'code' || x.t === 'break' || !x.s.trim() ? null : { el: n[1], s: x.s, head: x.t === 'h' }; };
+  const secOf = (k: number) => secs.find(x => nodes[k][0] >= x.e.start && nodes[k][0] < x.e.end), unmark = () => { css?.highlights?.delete(HL); root.querySelector('.saying')?.classList.remove('saying'); };
+  const show = (el: HTMLElement, r: Range | null) => {
+    unmark(); if (r && Hi && css?.highlights) css.highlights.set(HL, new Hi(r)); else el.classList.add('saying');
+    if (Date.now() - touched < 4000) return; const q = (r || el).getBoundingClientRect(); if (q.top < 70 || q.bottom > innerHeight - 130) scrollTo({ top: scrollY + q.top - innerHeight * 0.28, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); // 손으로 넘기는 동안에는 따라가지 않는다
+  };
+  const paintDeck = () => { if (!ear) return; const on = ear.on; deck.replaceChildren(ib('x', T.listenEnd, unlisten), ib('prevS', T.sayPrev, () => ear?.step(-1)), ib(on ? 'pause' : 'play', on ? T.sayPause : T.sayPlay, () => { if (ear?.on) ear.pause(); else { touched = 0; ear?.play(); } }), h('span', {}), ib('nextS', T.sayNext, () => ear?.step(1)), h('button', { class: 'spd', 'aria-label': T.saySet, onclick: earOpts }, `${cfg.rate.toFixed(1)}×`, icon('gear'))); };
+  function listen() {
+    if (ear) return; const y = 60; let k = nodes.findIndex(x => x[1].getBoundingClientRect().bottom > y), j = 0; if (k < 0) k = 0;
+    let was = ''; ear = listener({ lang, part, show, tone: () => ({ rate: cfg.rate, pitch: cfg.pitch, voice: cfg.voice?.[lang] || '' }),
+      next: q => { const a = secOf(q), z = secOf(q - 1); if (sleepAt && Date.now() > sleepAt) { sleepAt = 0; toast(T.slept); return false; } if (a !== z && sleepEp) { sleepEp = false; toast(T.slept); return false; } return true; },
+      change: () => { const now = `${ear?.on} ${cfg.rate}`; if (now !== was) { was = now; paintDeck(); } }, fail: w => sheet(T.listen, h('p', {}, w === 'voice' ? T.noVoice : T.noStart)),
+      finish: () => { const l = secs.at(-1)!.i; if (sleepEp || sleepAt && Date.now() > sleepAt || l >= eps.length - 1) { sleepEp = false; sleepAt = 0; toast(l >= eps.length - 1 ? T.isLast : T.slept); paintDeck(); return; } autoListen = b.id; jump(l + 1); } });
+    if (part(k)) { const l = ear.spans(k), n = l.findIndex(x => { const r = rangeIn(nodes[k][1], x); return !!r && r.getBoundingClientRect().bottom > y; }); j = Math.max(0, n); }
+    document.body.classList.add('say'); clearTimeout(hide); ear.from(k, j, true); paintDeck();
+  }
+  function unlisten() { ear?.end(); ear = null; unmark(); sleepAt = 0; sleepEp = false; document.body.classList.remove('say'); ui(true); }
+  function earOpts() {
+    const body = h('div', { class: 'ro' }), set = (p: Partial<Cfg>) => { setCfg(p); draw(); paintDeck(); ear?.again(); }, near = (v: number, a: number, z: number) => Math.min(z, Math.max(a, +v.toFixed(1)));
+    const row = (lab: string, val: string, dn: () => void, up: () => void) => h('div', { class: 'stp' }, h('span', { class: 'grow' }, lab), h('div', { class: 'num' }, h('button', { 'aria-label': T.less(lab), onclick: dn }, icon('minus')), h('b', {}, val), h('button', { 'aria-label': T.more(lab), onclick: up }, icon('plus'))));
+    const draw = () => { const l = voices(lang), v = l.find(x => x.voiceURI === cfg.voice?.[lang]) || l[0], left = sleepAt ? Math.max(1, Math.ceil((sleepAt - Date.now()) / 6e4)) : 0;
+      body.replaceChildren(row(T.sayRate, cfg.rate.toFixed(1), () => set({ rate: near(cfg.rate - .1, .5, 2) }), () => set({ rate: near(cfg.rate + .1, .5, 2) })), row(T.sayPitch, String(cfg.pitch), () => set({ pitch: near(cfg.pitch - 1, 1, 5) }), () => set({ pitch: near(cfg.pitch + 1, 1, 5) })),
+        h('h3', {}, T.sayVoice), l.length ? h('div', { class: 'fts vcs' }, l.map(x => h('button', { class: x === v ? 'on' : '', 'aria-pressed': String(x === v), onclick: () => set({ voice: { ...cfg.voice, [lang]: x.voiceURI } }) }, h('span', { class: 'clip' }, x.name.replace(/\s*\(.*\)$/, ''))))) : h('p', { class: 'sub' }, T.voiceNone),
+        h('h3', {}, left ? T.sleepLeft(left) : T.sleep), h('div', { class: 'seg' }, ([[T.sleepOff, !sleepAt && !sleepEp, () => { sleepAt = 0; sleepEp = false; }], [T.minN(15), false, () => { sleepAt = Date.now() + 9e5; sleepEp = false; }], [T.minN(30), false, () => { sleepAt = Date.now() + 18e5; sleepEp = false; }], [T.sleepEp, sleepEp, () => { sleepAt = 0; sleepEp = true; }]] as [string, boolean, () => void][]).map(([n, on, f]) => h('button', { class: on ? 'on' : '', 'aria-pressed': String(on), onclick: () => { f(); draw(); } }, n))),
+        h('p', { class: 'sub' }, T.sayNote)); };
+    draw(); sheet(T.saySet, body).el.parentElement!.classList.add('see');
+  }
+  const onTouch = () => { touched = Date.now(); }; addEventListener('touchmove', onTouch, { passive: true }); addEventListener('wheel', onTouch, { passive: true });
   const jump = (j: number) => { done(); target = j; location.replace(`#/r/${b.id}/${j}`); };
   const face = () => { tt.textContent = e.title; ts.replaceChildren(`EP.${i + 1} · `, pctEl, ` · ${b.title}`); pv.disabled = i === 0; nx.disabled = i === eps.length - 1; };
   const body = h('div', {}, mount(i)); art = secs[0].art; const root = h('main', { class: 'rd-pg' }, top, body, end, bot); face(); tail();
@@ -339,13 +372,13 @@ function viewReader(b: Book, blocks: Block[], i: number) {
     if (now.i !== i) { i = now.i; e = now.e; art = now.art; face(); history.replaceState(history.state, '', `#/r/${b.id}/${i}`); }
     const a = art.getBoundingClientRect(), p = Math.min(1, Math.max(0, (innerHeight - a.top) / a.height)); bar.style.width = p * 100 + '%'; pctEl.textContent = Math.round(p * 100) + '%';
   };
-  const onS = () => { prog(); if (performance.now() < quiet) ly = scrollY; else if (ready && Math.abs(scrollY - ly) > 40) { if (scrollY > ly) { clearTimeout(hide); ui(false); } ly = scrollY; } clearTimeout(t); t = window.setTimeout(flush, 400); };
-  const onV = () => { if (document.visibilityState === 'hidden') flush(); }, onK = (k: KeyboardEvent) => { if (document.querySelector('.dim,.orig')) { if (k.key === 'Escape') document.querySelector('.orig')?.remove(); return; } if (k.key === 'ArrowLeft') nav(-1); if (k.key === 'ArrowRight') nav(1); };
+  const onS = () => { prog(); if (performance.now() < quiet) ly = scrollY; else if (ready && Math.abs(scrollY - ly) > 40) { if (scrollY > ly) { clearTimeout(hide); ui(false); } else if (ear && Date.now() - touched < 1000) ui(true); ly = scrollY; } clearTimeout(t); t = window.setTimeout(flush, 400); };
+  const onV = () => { if (document.visibilityState === 'hidden') { flush(); ear?.pause(); } }, onK = (k: KeyboardEvent) => { if (document.querySelector('.dim,.orig')) { if (k.key === 'Escape') document.querySelector('.orig')?.remove(); return; } if (k.key === 'ArrowLeft') nav(-1); if (k.key === 'ArrowRight') nav(1); };
   addEventListener('scroll', onS, { passive: true }); document.addEventListener('visibilitychange', onV); addEventListener('pagehide', flush); addEventListener('keydown', onK);
-  leave = () => { look.disconnect(); clearTimeout(t); clearTimeout(hide); if (target >= 0) { b.pos = { b: eps[target].start, f: 0 }; b.opened = Date.now(); putBook(b); } else flush(); dead = true; removeEventListener('scroll', onS); document.removeEventListener('visibilitychange', onV); removeEventListener('pagehide', flush); removeEventListener('keydown', onK); document.body.className = ''; };
+  leave = () => { ear?.end(); ear = null; css?.highlights?.delete(HL); removeEventListener('touchmove', onTouch); removeEventListener('wheel', onTouch); look.disconnect(); clearTimeout(t); clearTimeout(hide); if (target >= 0) { b.pos = { b: eps[target].start, f: 0 }; b.opened = Date.now(); putBook(b); } else flush(); dead = true; removeEventListener('scroll', onS); document.removeEventListener('visibilitychange', onV); removeEventListener('pagehide', flush); removeEventListener('keydown', onK); document.body.className = ''; };
   const restore = (p: { b: number; f: number }) => { const n = nodes.find(x => x[0] >= p.b)?.[1]; if (n && n !== nodes[0]?.[1]) { const r = n.getBoundingClientRect(); scrollTo(0, scrollY + r.top + r.height * p.f - 80); } else scrollTo(0, 0); ly = scrollY; };
   const at = b.pos && b.pos.b >= e.start && b.pos.b < e.end ? { ...b.pos } : null;
-  scrollTo(0, 0); const begin = () => { if (dead) return; if (at) restore(at); ly = scrollY; ready = true; prog(); flush(); };
+  scrollTo(0, 0); const begin = () => { if (dead) return; if (at) restore(at); ly = scrollY; ready = true; prog(); flush(); if (autoListen === b.id) listen(); autoListen = ''; };
   (document.fonts?.ready ?? Promise.resolve()).then(() => requestAnimationFrame(begin));
   const keep = (f: () => void) => { quiet = performance.now() + 500; const p = here(); f(); requestAnimationFrame(() => restore(p)); };
   function toc() { const s = sheet(`${T.eps} ${eps.length}`, h('ol', { class: 'eps' }, eps.map((x, k) => h('li', {}, h('button', { class: (isRead(b, x) ? 'rd ' : '') + (k === i ? 'cur' : ''), onclick: () => { s.close(); if (k !== i) { target = k; location.replace(`#/r/${b.id}/${k}`); } } }, h('span', { class: 'ep' }, `EP.${k + 1}`), h('strong', { class: 'grow clip' }, x.title)))))); s.el.querySelector('.cur')?.scrollIntoView({ block: 'center' }); }
