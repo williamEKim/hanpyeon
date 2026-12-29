@@ -68,3 +68,5 @@ LLM 결과 형식: `{"starts":[{"b":블록번호,"t":"회차 제목"}]}`
 Apache License 2.0. Copyright 2026 William Dongyeon Kim (github.com/williamEKim)
 
 재배포할 때는 `LICENSE`와 `NOTICE`를 함께 넣어 주세요. 글꼴과 라이브러리는 각자의 라이선스를 따릅니다: `THIRD_PARTY_NOTICES.txt`, `licenses/`
+
+음성 시험 페이지는 ONNX Runtime Web(MIT), MeloTTS의 글자표(MIT), g2pkk의 발음 규칙(Apache 2.0)을 씁니다. 음성 모델([gnyong/melotts-kr-onnx](https://huggingface.co/gnyong/melotts-kr-onnx), MIT)은 저장소에 들어 있지 않고, 사용자가 누를 때 내려받습니다.
