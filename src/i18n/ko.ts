@@ -12,7 +12,7 @@ export const ko = {
   byTitle: '제목순', byRecent: '최근 읽은 순', noRecent: '아직 읽은 책이 없습니다.', noFinished: '아직 완독한 책이 없습니다.',
   picked: (n: number): string => `${n}권 선택`, pickAll: (n: number): string => `모두 선택, 지금 ${n}권 선택됨`, someOf: (n: number, of: number): string => `${of}권 중 ${n}권`, pickFirst: '먼저 책을 고르세요.',
   moveTo: '폴더로 이동', moveWhere: (n: number): string => `${n}권을 어디로 옮길까요?`, movedTo: (n: number, d: string): string => `${n}권을 "${d}" 폴더에 넣었습니다.`, movedOut: (n: number): string => `${n}권을 폴더에서 뺐습니다.`, takeOut: '폴더에서 빼기',
-  newFolder: '새 폴더', addHere: '이 폴더에 책 추가', renameFolder: '이름 바꾸기', folderName: '폴더 이름', folderEx: '예: 소설', folderNeed: '폴더 이름을 입력하세요.', make: '만들기', makeMove: '만들고 이동', folderMenu: '폴더 관리', unfold: '폴더 없애기 (책은 서재로)',
+  newFolder: '새 폴더', madeFolder: (d: string): string => `"${d}" 폴더를 만들었습니다.`, addHere: '이 폴더에 책 추가', renameFolder: '이름 바꾸기', folderName: '폴더 이름', folderEx: '예: 소설', folderNeed: '폴더 이름을 입력하세요.', makeMove: '만들고 이동', folderMenu: '폴더 관리', unfold: '폴더 없애기 (책은 서재로)',
   delBooks: (n: number): string => `${n}권을 삭제할까요?`, deleted: (n: number): string => `${n}권을 삭제했습니다.`, undo: '되돌리기', undoSoon: '삭제한 뒤 7초 동안 되돌릴 수 있습니다.', andMore: (t: string, n: number): string => `${t} 외 ${n}권`,
   holdBoth: '놓으면 선택, 끌면 폴더 만들기', holdPick: '놓으면 선택', dropOn: '다른 책이나 폴더 위에 놓으세요', dropInto: (d: string): string => `"${d}" 폴더에 넣기`, dropNew: (t: string): string => `"${t}" 책과 함께 새 폴더로`, holdTip: '책을 꾹 누르면 여러 권을 고르거나, 다른 책 위로 끌어 폴더를 만들 수 있습니다.', gotIt: '확인',
   resumeEp: (n: number): string => `EP.${n} 이어보기`,

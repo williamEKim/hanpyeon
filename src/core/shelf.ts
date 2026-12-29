@@ -14,6 +14,8 @@ export function shown<B extends Item>(all: B[], dir: string, tab: number, done: 
 /** 0 없음, 1 일부, 2 모두 */
 export const state = (ids: string[], sel: Set<string>) => { const n = ids.filter(i => sel.has(i)).length; return !n ? 0 : n === ids.length ? 2 : 1; };
 export function flip(ids: string[], sel: Set<string>) { const on = state(ids, sel) === 2; ids.forEach(i => on ? sel.delete(i) : sel.add(i)); }
+/** 이미 있는 폴더와 겹치면 번호를 붙인다. 묻지 않고 만들 때 다른 폴더와 섞이지 않게 한다 */
+export function freeName(base: string, used: string[]): string { let n = base; for (let i = 2; used.includes(n); i++) n = `${base.slice(0, FOLDER_MAX - 4).trim()} ${i}`; return n; }
 /** 제목의 공통 부분에서 권수를 뗀 폴더 이름 */
 export function guess(titles: string[]): string {
   let p = titles[0] || ''; for (const t of titles) while (!t.startsWith(p)) p = p.slice(0, -1);

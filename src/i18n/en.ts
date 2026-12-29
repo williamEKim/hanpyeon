@@ -13,7 +13,7 @@ export const en: Messages = {
   byTitle: 'Title', byRecent: 'Recently read', noRecent: 'You have not opened a book yet.', noFinished: 'No finished books yet.',
   picked: n => `${n} selected`, pickAll: n => `Select all, ${n} selected now`, someOf: (n, of) => `${n} of ${of}`, pickFirst: 'Select a book first.',
   moveTo: 'Move to folder', moveWhere: n => `Move ${s(n, 'book')} to`, movedTo: (n, d) => `Moved ${s(n, 'book')} to "${d}".`, movedOut: n => `Took ${s(n, 'book')} out of the folder.`, takeOut: 'Take out of folder',
-  newFolder: 'New folder', addHere: 'Add books to this folder', renameFolder: 'Rename', folderName: 'Folder name', folderEx: 'e.g. Fiction', folderNeed: 'Enter a folder name.', make: 'Create', makeMove: 'Create and move', folderMenu: 'Folder options', unfold: 'Remove folder (keeps the books)',
+  newFolder: 'New folder', madeFolder: d => `Created "${d}".`, addHere: 'Add books to this folder', renameFolder: 'Rename', folderName: 'Folder name', folderEx: 'e.g. Fiction', folderNeed: 'Enter a folder name.', makeMove: 'Create and move', folderMenu: 'Folder options', unfold: 'Remove folder (keeps the books)',
   delBooks: n => `Delete ${s(n, 'book')}?`, deleted: n => `Deleted ${s(n, 'book')}.`, undo: 'Undo', undoSoon: 'You can undo this for 7 seconds after deleting.', andMore: (t, n) => `${t} and ${n} more`,
   holdBoth: 'Release to select, drag to make a folder', holdPick: 'Release to select', dropOn: 'Drop on another book or folder', dropInto: d => `Put in "${d}"`, dropNew: t => `New folder with "${t}"`, holdTip: 'Press and hold a book to select several, or drag it onto another book to make a folder.', gotIt: 'OK',
   resumeEp: n => `Continue EP.${n}`,

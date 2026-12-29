@@ -8,7 +8,7 @@ import { importFile, openPdf, outdated, reanalyze, renderPage, renderPart, retar
 import { hiddenNotes, noteBody } from './core/notes.ts';
 import { exportAll, importAll, save } from './backup.ts';
 import * as auto from './auto.ts';
-import { byTitle, cleanName, flip, folders, FOLDER_MAX, guess, shown, state } from './core/shelf.ts';
+import { byTitle, cleanName, flip, folders, FOLDER_MAX, freeName, guess, shown, state } from './core/shelf.ts';
 import { snaps } from './db.ts';
 import { fitViewport } from './viewport.ts';
 import { installed, onInstallChange, promptInstall, splitStorage, way } from './install.ts';
@@ -34,12 +34,26 @@ const app = document.getElementById('app')!;
 const fmt = (n: number) => T.chars(n);
 const mins = (n: number, b: Book) => T.mins(Math.max(1, Math.round(n / (b.lang === 'en' ? 1150 : 600))));
 let toastT = 0, toastAt = 0;
-function toast(s: string, act?: [string, () => void], later?: () => void, ms = 0) { document.querySelector('.toast')?.remove(); const t = h('div', { class: 'toast', role: 'status' }, h('span', {}, s), act && h('button', { onclick: () => { t.remove(); act[1](); } }, act[0]), later && h('button', { class: 'lt', onclick: () => { t.remove(); later(); } }, T.later)); document.body.append(t); toastAt = Date.now(); clearTimeout(toastT); if (!act || ms) toastT = window.setTimeout(() => t.remove(), ms || 3500); }
+function toast(s: string, act?: [string, () => void], later?: (() => void) | [string, () => void], ms = 0) { document.querySelector('.toast')?.remove(); const t = h('div', { class: 'toast', role: 'status' }, h('span', {}, s), act && h('button', { onclick: () => { t.remove(); act[1](); } }, act[0]), later && (Array.isArray(later) ? h('button', { onclick: () => { t.remove(); later[1](); } }, later[0]) : h('button', { class: 'lt', onclick: () => { t.remove(); later(); } }, T.later))); document.body.append(t); toastAt = Date.now(); clearTimeout(toastT); if (!act || ms) toastT = window.setTimeout(() => t.remove(), ms || 3500); }
 function sheet(title: string, ...body: Kid[]): { close: () => void; el: HTMLElement } {
   const back = document.activeElement as HTMLElement | null, close = () => { w.remove(); document.removeEventListener('keydown', esc); back?.focus?.({ preventScroll: true }); }, esc = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
   const el = h('div', { class: 'sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': title, tabIndex: -1 }, h('div', { class: 'sheet-h' }, h('h2', {}, title), ib('x', T.close, close)), h('div', { class: 'sheet-b' }, ...body));
-  const w = h('div', { class: 'dim', onclick: (e: Event) => { if (e.target === w) close(); } }, el); document.body.append(w); document.addEventListener('keydown', esc); el.focus({ preventScroll: true }); return { close, el };
+  // 폼이 아닌 입력칸에서도 키보드의 완료로 저장한다. 한글 조합을 끝내는 엔터는 제외한다
+  el.addEventListener('keydown', e => { const i = e.target as HTMLElement; if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229 && i.matches('input:not([type])') && !i.closest('form')) { e.preventDefault(); el.querySelector<HTMLElement>('.btn.pri')?.click(); } });
+  const w = h('div', { class: 'dim', onclick: (e: Event) => { if (e.target === w) close(); } }, el); document.body.append(w); document.addEventListener('keydown', esc); el.focus({ preventScroll: true }); fitSheet(); return { close, el };
 }
+/** 화면 키보드는 페이지를 줄이지 않고 덮기만 하므로, 실제로 보이는 영역에 맞춰 시트를 올린다 */
+function fitSheet() {
+  const v = window.visualViewport; if (!v) return;
+  for (const w of document.querySelectorAll<HTMLElement>('.dim')) {
+    const gap = v.scale > 1.01 ? 0 : Math.round(w.getBoundingClientRect().bottom - v.offsetTop - v.height), kb = gap > 80 ? gap : 0, was = w.style.paddingBottom;
+    w.classList.toggle('kb', kb > 0); w.style.paddingBottom = kb ? kb + 'px' : ''; w.style.paddingTop = kb ? Math.max(0, v.offsetTop) + 'px' : '';
+    const a = document.activeElement, box = w.querySelector('.sheet-b'); if (!kb || was === w.style.paddingBottom || !a || !box?.contains(a)) continue;
+    const r = box.getBoundingClientRect(), low = (a.closest('form') || a).getBoundingClientRect().bottom + 12 - r.bottom; if (low > 0) box.scrollTop += low; // 입력칸과 버튼이 함께 보이게
+    const up = r.top + 28 - a.getBoundingClientRect().top; if (up > 0) box.scrollTop -= up;
+  }
+}
+for (const e of ['resize', 'scroll']) window.visualViewport?.addEventListener(e, fitSheet);
 function ask(title: string, text: string, ok: string, danger = false): Promise<boolean> { return new Promise(r => { const s = sheet(title, h('p', { class: 'sub' }, text), h('div', { class: 'row2' }, h('button', { class: 'btn', onclick: () => { s.close(); r(false); } }, T.cancel), h('button', { class: 'btn ' + (danger ? 'danger' : 'pri'), onclick: () => { s.close(); r(true); } }, ok))); }); }
 
 /* ---------- 설정 ---------- */
@@ -124,7 +138,7 @@ async function viewLib(dir = ''): Promise<HTMLElement | null> {
   const root = h('main', { class: 'pg lib' }, head, pre, all.length ? [chips, grid] : h('div', { class: 'empty' }, h('strong', {}, T.emptyTitle), h('p', {}, T.emptyBody, h('br'), T.emptyPrivate), h('button', { class: 'btn pri', onclick: pick }, T.addFirst), h('p', { class: 'sub' }, 'PDF · EPUB · DOCX · TXT')), foot, tip);
   draw(); holdDrag(root, grid, { cell: e => cellOf.get(e), idle: () => !sel, canDrag: c => !dir && !tab && !c.dir, tip: s => { tip.textContent = s; }, begin,
     label: (c, o) => !o ? T.dropOn : o.dir ? T.dropInto(o.dir) : T.dropNew(byId.get(o.ids[0])!.title),
-    drop: (c, o) => { flag('nohold', true); const a = byId.get(c.ids[0])!; if (o.dir) moveBooks([a], o.dir); else { const two = [byId.get(o.ids[0])!, a], s = sheet(T.newFolder, h('p', { class: 'sub' }, two.map(b => b.title).join(' + ')), nameForm(guess(two.map(b => b.title)), T.make, d => { s.close(); moveBooks(two, d); })); const i = s.el.querySelector('input')!; i.focus({ preventScroll: true }); i.select(); } } });
+    drop: (c, o) => { flag('nohold', true); const a = byId.get(c.ids[0])!; if (o.dir) moveBooks([a], o.dir); else { const two = [byId.get(o.ids[0])!, a]; moveBooks(two, freeName(guess(two.map(b => b.title)) || T.newFolder, dirs), true); } } });
   leave = () => { picking = null; }; return root;
 }
 /** 꾹 누르기와 끌기. 누른 채 떠오른 다음 그대로 놓으면 선택, 다른 칸 위에 놓으면 폴더. 떠오르기 전에 움직이면 보통 스크롤이다 */
@@ -154,7 +168,7 @@ function holdDrag<C extends { el: HTMLElement; dir?: string }>(root: HTMLElement
   root.addEventListener('click', e => { if (eat && e.detail) { e.stopPropagation(); e.preventDefault(); } eat = false; }, true);
   root.addEventListener('dragstart', e => e.preventDefault());
 }
-addEventListener('keydown', e => { if (e.key === 'Escape' && picking && !document.querySelector('.dim')) picking(); });
+addEventListener('keydown', e => { if (e.key === 'Escape' && picking && !document.querySelector('.dim')) picking(); }, true); // 시트가 열려 있으면 시트만 닫히도록 먼저 확인한다
 /** 꾹 누르기는 화면만 봐서는 알기 어려우므로 책이 두 권 이상일 때 한 번 알린다 */
 function coach(el: HTMLElement) { if (flag('nohold') || el.querySelectorAll('.grid .cell').length < 2) return; setTimeout(() => { if (!el.isConnected || busy || document.querySelector('.dim,.toast') || el.classList.contains('picking')) return; toast(T.holdTip, [T.gotIt, () => flag('nohold', true)]); document.querySelector('.toast')?.classList.add('coach'); }, 900); }
 const names = (l: Book[]) => { const t = l.slice(0, 8).map(b => b.title).join(', '); return `${l.length > 8 ? T.andMore(t, l.length - 8) : t}. ${T.undoSoon}`; };
@@ -163,9 +177,11 @@ async function remove(l: Book[], then?: () => void) {
   const ids = l.map(b => b.id); await patchBooks(ids, b => { b.gone = Date.now(); }); then ? then() : await route();
   toast(T.deleted(l.length), [T.undo, async () => { await patchBooks(ids, b => { delete b.gone; }); await route(); }], undefined, UNDO); setTimeout(() => purge(UNDO), UNDO + 1000);
 }
-async function moveBooks(l: Book[], to: string) {
+async function moveBooks(l: Book[], to: string, made = false) {
   const old = new Map(l.map(b => [b.id, b.folder])), ids = l.map(b => b.id), put = (f: (id: string) => string | undefined) => patchBooks(ids, b => { const d = f(b.id); if (d) b.folder = d; else delete b.folder; });
-  await put(() => to); await route(); toast(to ? T.movedTo(l.length, to) : T.movedOut(l.length), [T.undo, async () => { await put(id => old.get(id)); await route(); }], undefined, UNDO);
+  await put(() => to); await route(); const undo: [string, () => void] = [T.undo, async () => { await put(id => old.get(id)); await route(); }];
+  if (made) toast(T.madeFolder(to), [T.renameFolder, () => { const s = sheet(T.renameFolder, nameForm(to, T.save, d => { s.close(); renameFolder(to, d); })), i = s.el.querySelector('input')!; i.focus({ preventScroll: true }); i.select(); }], undo, UNDO);
+  else toast(to ? T.movedTo(l.length, to) : T.movedOut(l.length), undo, undefined, UNDO);
 }
 function nameForm(value: string, label: string, ok: (name: string) => void) {
   const err = h('span', { class: 'err', id: 'fe', 'aria-live': 'polite' }), i = h('input', { value, maxLength: FOLDER_MAX, placeholder: T.folderEx, 'aria-describedby': 'fe', enterKeyHint: 'done', oninput: () => { err.textContent = ''; } }) as HTMLInputElement;
@@ -174,8 +190,13 @@ function nameForm(value: string, label: string, ok: (name: string) => void) {
 function moveSheet(l: Book[], dirs: string[], dir: string) {
   const s = sheet(T.moveWhere(l.length), ...dirs.filter(d => d !== dir).map(d => h('button', { class: 'btn left', onclick: () => { s.close(); moveBooks(l, d); } }, icon('folder'), h('span', { class: 'clip' }, d))), l.some(b => b.folder) && h('button', { class: 'btn left', onclick: () => { s.close(); moveBooks(l, ''); } }, icon('x'), T.takeOut), h('h3', {}, T.newFolder), nameForm(l.length > 1 ? guess(l.map(b => b.title)) : '', T.makeMove, d => { s.close(); moveBooks(l, d); }));
 }
+async function renameFolder(from: string, to: string) {
+  if (from === to) return; const all = await books(), l = all.filter(b => b.folder === from), merge = all.some(b => b.folder === to); if (dirOf(location.hash) === from) history.replaceState(null, '', dirHash(to));
+  if (merge) return moveBooks(l, to); // 이미 있는 이름이면 합쳐지므로 되돌릴 수 있게 한다
+  await patchBooks(l.map(b => b.id), b => { b.folder = to; }); await route();
+}
 function folderMenu(dir: string, l: Book[]) {
-  const s = sheet(dir, nameForm(dir, T.renameFolder, async d => { s.close(); if (d === dir) return; await patchBooks(l.map(b => b.id), b => { b.folder = d; }); history.replaceState(null, '', dirHash(d)); await route(); }), h('button', { class: 'btn', onclick: () => { s.close(); pick(); } }, icon('plus'), T.addHere), h('button', { class: 'btn', onclick: () => { s.close(); moveBooks(l, ''); } }, T.unfold));
+  const s = sheet(dir, nameForm(dir, T.renameFolder, d => { s.close(); renameFolder(dir, d); }), h('button', { class: 'btn', onclick: () => { s.close(); pick(); } }, icon('plus'), T.addHere), h('button', { class: 'btn', onclick: () => { s.close(); moveBooks(l, ''); } }, T.unfold));
 }
 function chooseFile(accept: string, multi: boolean, cb: (f: File[]) => void) { const i = h('input', { type: 'file', accept, multiple: multi, style: 'display:none' }) as HTMLInputElement; i.addEventListener('change', () => { const f = [...i.files || []]; i.remove(); if (f.length) cb(f); }); document.body.append(i); i.click(); }
 const pick = () => chooseFile('.pdf,.epub,.docx,.txt,application/pdf,application/epub+zip', true, doImport);
