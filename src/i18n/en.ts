@@ -48,7 +48,6 @@ Use only numbers from the list, and output only this JSON with no explanation.
   later: "Later",
   close: "Close",
   cancel: "Cancel",
-  library: "Library",
   settings: "Settings",
   addBook: "Add book",
   resume: "Continue reading",

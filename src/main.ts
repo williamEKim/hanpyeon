@@ -25,7 +25,7 @@ function h(tag: string, props: Record<string, any> = {}, ...kids: Kids[]): HTMLE
 const P: Record<string, string> = {
   folder: 'M3 6h6l2 2h10v11H3z', trash: 'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13', minus: 'M6 12h12',
   share: 'M12 15V4M8.500 7.500L12 4l3.500 3.500M7 11H5v9h14v-9h-2', dots: 'M6 12h.01M12 12h.01M18 12h.01', add: 'M5 5h14v14H5zM12 9v6M9 12h6',
-  copy: 'M9 9h11v11H9zM5 15H4V4h11v1', back: 'M15 5l-7 7 7 7', next: 'M9 5l7 7-7 7', plus: 'M12 5v14M5 12h14', lib: 'M5 4h4v16H5zM10 4h4v16h-4zM15.5 5l3.8-1 3 15-3.8 1z', gear: 'M12 9a3 3 0 100 6 3 3 0 000-6zM19 12l2-1.5-2-3.5-2.4 1a7 7 0 00-1.7-1L14.5 4h-5l-.4 3a7 7 0 00-1.7 1L5 7 3 10.500 5 12l-2 1.500L5 17l2.400-1a7 7 0 001.700 1l.4 3h5l.4-3a7 7 0 001.700-1l2.400 1 2-3.500z',
+  copy: 'M9 9h11v11H9zM5 15H4V4h11v1', back: 'M15 5l-7 7 7 7', next: 'M9 5l7 7-7 7', plus: 'M12 5v14M5 12h14', gear: 'M12 9a3 3 0 100 6 3 3 0 000-6zM19 12l2-1.5-2-3.5-2.4 1a7 7 0 00-1.7-1L14.5 4h-5l-.4 3a7 7 0 00-1.7 1L5 7 3 10.500 5 12l-2 1.500L5 17l2.400-1a7 7 0 001.700 1l.4 3h5l.4-3a7 7 0 001.700-1l2.400 1 2-3.500z',
   list: 'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01', page: 'M6 3h9l4 4v14H6zM15 3v4h4', more: 'M12 6h.01M12 12h.01M12 18h.01', cut: 'M4 12h3M10.500 12h3M17 12h3M8 5l4 4 4-4M8 19l4-4 4 4', check: 'M5 12l5 5 9-10', x: 'M6 6l12 12M18 6L6 18', sort: 'M7 5v14M4 16l3 3 3-3M17 19V5M14 8l3-3 3 3',
 };
 const icon = (n: string) => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true'); const p = document.createElementNS(s.namespaceURI, 'path'); p.setAttribute('d', P[n]); s.append(p); return s as unknown as Node; };
@@ -93,7 +93,6 @@ async function route() {
   if (my !== tick || !el) return; document.body.className = ''; app.replaceChildren(el); scrollTo(0, scrolls.get(lastHash) || 0); autoSoon();
   if (el.classList.contains('lib')) { home = lastHash; firstTour(); coach(el); }
 }
-const tabs = (on: string) => h('nav', { class: 'tabs' }, h('a', { href: '#/', class: on === 'lib' ? 'on' : '' }, icon('lib'), T.library), h('a', { href: '#/settings', class: on === 'set' ? 'on' : '' }, icon('gear'), T.settings));
 
 /* ---------- 서재 ---------- */
 const dirOf = (hash: string) => { const [, v, x] = hash.split('/'); if (v !== 'f' || !x) return ''; try { return decodeURIComponent(x); } catch { return ''; } }, dirHash = (d: string) => d ? `#/f/${encodeURIComponent(d)}` : '#/';
@@ -127,11 +126,11 @@ async function viewLib(dir = ''): Promise<HTMLElement | null> {
   };
   const draw = () => {
     root.classList.toggle('picking', !!sel); pre.inert = !!sel;
-    head.replaceChildren(...(sel ? [allBtn, h('button', { class: 'btn sm', onclick: () => end() }, T.cancel)] : dir ? [ib('back', T.toLibrary, () => go('#/')), h('h1', { class: 'grow clip' }, dir), ib('more', T.folderMenu, () => folderMenu(dir, all.filter(b => b.folder === dir)))] : [h('h1', { class: 'logo' }, T.app), h('button', { class: 'btn pri sm', onclick: pick }, icon('plus'), T.addBook)]));
+    head.replaceChildren(...(sel ? [allBtn, h('button', { class: 'btn sm', onclick: () => end() }, T.cancel)] : dir ? [ib('back', T.toLibrary, () => go('#/')), h('h1', { class: 'grow clip' }, dir), ib('more', T.folderMenu, () => folderMenu(dir, all.filter(b => b.folder === dir)))] : [h('h1', { class: 'logo' }, T.app), ib('gear', T.settings, () => go('#/settings')), h('button', { class: 'btn pri sm', onclick: pick }, icon('plus'), T.addBook)]));
     chips.replaceChildren(...[T.byTitle, T.byRecent, T.finished].map((t, i) => h('button', { class: i === tab ? 'on' : '', 'aria-pressed': String(i === tab), onclick: () => { tab = i; tabAt.set(dir, i); sel?.clear(); draw(); } }, t)));
     const l = list(), c = [...(!dir && !tab ? folds : []), ...l.map(b => books_.get(b.id)!)]; grid.replaceChildren(...(c.length ? c.map(x => x.el) : [h('p', { class: 'empty' }, tab === 1 ? T.noRecent : T.noFinished)]));
     const chosen = () => { const x = all.filter(b => sel!.has(b.id)).sort(byTitle); if (!x.length) toast(T.pickFirst); return x; };
-    foot.replaceChildren(sel ? h('nav', { class: 'tabs' }, h('button', { onclick: () => { const x = chosen(); if (x.length) moveSheet(x, dirs.length ? dirs : folders(all), dir); } }, icon('folder'), T.moveTo), h('button', { class: 'red', onclick: async () => { const x = chosen(); if (x.length && await ask(T.delBooks(x.length), names(x), T.del, true)) await remove(x); } }, icon('trash'), T.del)) : tabs('lib'));
+    foot.replaceChildren(...(sel ? [h('nav', { class: 'tabs' }, h('button', { onclick: () => { const x = chosen(); if (x.length) moveSheet(x, dirs.length ? dirs : folders(all), dir); } }, icon('folder'), T.moveTo), h('button', { class: 'red', onclick: async () => { const x = chosen(); if (x.length && await ask(T.delBooks(x.length), names(x), T.del, true)) await remove(x); } }, icon('trash'), T.del))] : []));
     paint();
   };
   const begin = (c: Cell) => { sel = new Set(c.ids); picking = () => end(); flag('nohold', true); document.querySelector('.toast.coach')?.remove(); draw(); }, end = () => { if (!sel) return; sel = null; picking = null; draw(); };
@@ -364,7 +363,7 @@ function langPicker(after: () => void) { return h('div', { class: 'seg', role: '
 async function viewSettings() {
   const est = await navigator.storage?.estimate?.().catch(() => null), per = await navigator.storage?.persisted?.().catch(() => false), inc = h('input', { type: 'checkbox' }) as HTMLInputElement;
   const mb = (n = 0) => n > 1e9 ? (n / 1e9).toFixed(1) + 'GB' : Math.round(n / 1e6) + 'MB';
-  return h('main', { class: 'pg' }, h('header', { class: 'top' }, h('h1', {}, T.settings)),
+  return h('main', { class: 'pg set' }, h('header', { class: 'top' }, ib('back', T.toLibrary, () => go(home)), h('h1', {}, T.settings)),
     h('section', { class: 'card' }, h('h2', {}, T.lang), langPicker(route)),
     h('section', { class: 'card' }, h('h2', {}, T.howTo), !installed() && h('button', { class: 'btn pri', onclick: install }, T.installApp), h('button', { class: 'btn', onclick: () => tour() }, T.showHowTo)),
     h('section', { class: 'card' }, h('h2', {}, T.reader), h('label', { class: 'stp' }, h('span', { class: 'grow' }, T.flow), h('input', { type: 'checkbox', checked: cfg.flow, onchange: () => setCfg({ flow: !cfg.flow }) }))),
@@ -373,7 +372,7 @@ async function viewSettings() {
       h('div', { class: 'row2' }, h('button', { class: 'btn pri', onclick: async (e: any) => { const t = e.currentTarget; t.disabled = true; try { const bl = await exportAll(inc.checked); const nm = `hanpyeon-${new Date().toISOString().slice(0, 10)}.zip`; const s = sheet(T.backupReady, h('p', { class: 'sub' }, `${nm} · ${mb(bl.size) === '0MB' ? T.under1 : mb(bl.size)}`), h('button', { class: 'btn pri', onclick: async () => { s.close(); if (await save(bl, nm)) await auto.markOut(); } }, T.saveFile)); } catch (x: any) { toast(`${T.backupFail} ${x.message}`); } t.disabled = false; } }, T.makeBackup), h('button', { class: 'btn', onclick: () => chooseFile('.zip,application/zip', false, async ([f]) => { if (!await ask(T.loadBackup, T.loadBackupBody, T.load)) return; try { toast(T.loaded(await importAll(f))); } catch (x: any) { toast(x.message); } }) }, T.load))),
     h('section', { class: 'card' }, h('h2', {}, T.storage), h('p', { class: 'sub' }, `${T.usage(mb(est?.usage))} ${per ? T.kept : T.notKept}`), h('p', { class: 'sub' }, T.localOnly)),
     h('section', { class: 'card' }, h('h2', {}, T.advanced), h('label', { class: 'stp' }, h('span', { class: 'grow' }, T.aiOn), h('input', { type: 'checkbox', checked: cfg.ai, onchange: () => setCfg({ ai: !cfg.ai }) })), h('p', { class: 'sub' }, T.aiOnBody)),
-    h('section', { class: 'card' }, h('h2', {}, T.license), h('p', { class: 'sub' }, `${T.app} ${__VERSION__}`), h('p', { class: 'sub' }, '© 2026 William Dongyeon Kim · Apache License 2.0'), h('p', { class: 'sub' }, T.fontLic), h('button', { class: 'btn', onclick: async () => { const t = await fetch('./notices.txt').then(r => r.text()).catch(() => T.noticeFail); sheet(T.oss, h('pre', { class: 'lic' }, t)); } }, T.ossShow)), tabs('set'));
+    h('section', { class: 'card' }, h('h2', {}, T.license), h('p', { class: 'sub' }, `${T.app} ${__VERSION__}`), h('p', { class: 'sub' }, '© 2026 William Dongyeon Kim · Apache License 2.0'), h('p', { class: 'sub' }, T.fontLic), h('button', { class: 'btn', onclick: async () => { const t = await fetch('./notices.txt').then(r => r.text()).catch(() => T.noticeFail); sheet(T.oss, h('pre', { class: 'lic' }, t)); } }, T.ossShow)));
 }
 
 /* ---------- 설치와 사용법 ---------- */

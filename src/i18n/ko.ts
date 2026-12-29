@@ -47,7 +47,6 @@ export const ko = {
   later: "나중에",
   close: "닫기",
   cancel: "취소",
-  library: "서재",
   settings: "설정",
   addBook: "책 추가",
   resume: "이어보기",
