@@ -5,7 +5,7 @@ export const en: Messages = {
   chars: n => n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k characters` : `${n} characters`,
   mins: m => m >= 60 ? `${Math.floor(m / 60)} hr${m % 60 ? ` ${m % 60} min` : ''}` : `${m} min`,
   books: n => s(n, 'book'), pages: n => s(n, 'page'), eps: 'Episodes', epN: n => `Episode ${n}`, untitled: 'Untitled', front: 'Front matter',
-  total: m => `About ${m} to read`, bookSum: (n, c) => `${s(n, 'episode')} · ${c}`, cell: (n, p) => `${n} ep · ${p}%`,
+  total: m => `About ${m} to read`, bookSum: (n, c) => `${s(n, 'episode')} · ${c}`, cell: (n, p) => `${n} ep` + (p === 100 ? ' · Finished' : p ? ` · ${p}%` : ''),
   splitDone: (n, by) => `Split into ${s(n, 'episode')} (by ${by.toLowerCase()}).`, editHelp: (by, n) => `${by} · ${s(n, 'episode')}. Tap an episode to rename, merge or split it.`,
   dbFail: 'Could not open storage. If you are in private browsing, use a normal window.', added: (n, dup) => (n ? `Added ${s(n, 'book')}.` : 'No new books added.') + (dup ? ` ${dup} already in your library.` : ''),
   redoTitle: n => `${s(n, 'book')} can be re-read`, news: 'Episodes now end where scenes change', noOriginal: 'The original is not stored. Add the same file again to re-read it.', redoDone: n => n > 1 ? `Re-read ${n} books.` : 'Done re-reading.',

@@ -4,7 +4,7 @@ export const ko = {
   chars: (n: number): string => n >= 10000 ? `${(n / 10000).toFixed(n >= 100000 ? 0 : 1)}만자` : `${n.toLocaleString()}자`,
   mins: (m: number): string => m >= 60 ? `${Math.floor(m / 60)}시간${m % 60 ? ` ${m % 60}분` : ''}` : `${m}분`,
   books: (n: number): string => `${n}권`, pages: (n: number): string => `${n}쪽`, eps: '회차', epN: (n: number): string => `${n}화`, untitled: '제목 없음', front: '앞부분',
-  total: (m: string): string => `다 읽는 데 약 ${m}`, bookSum: (n: number, c: string): string => `총 ${n}화 · ${c}`, cell: (n: number, p: number): string => `${n}화 · ${p}%`,
+  total: (m: string): string => `다 읽는 데 약 ${m}`, bookSum: (n: number, c: string): string => `총 ${n}화 · ${c}`, cell: (n: number, p: number): string => `${n}화` + (p === 100 ? ' · 완독' : p ? ` · ${p}%` : ''),
   splitDone: (n: number, by: string): string => `${n}화로 나눴습니다. (${by} 기준)`, editHelp: (by: string, n: number): string => `${by} 기준 · 총 ${n}화. 회차를 누르면 이름 변경, 합치기, 나누기를 할 수 있습니다.`,
   dbFail: '저장소를 열지 못했습니다. 사생활 보호 모드라면 일반 모드에서 열어 주세요.', added: (n: number, dup: number): string => (n ? `${n}권을 추가했습니다.` : '새로 추가한 책이 없습니다.') + (dup ? ` ${dup}권은 이미 서재에 있습니다.` : ''),
   redoTitle: (n: number): string => `책 ${n}권을 새로 읽을 수 있습니다`, news: '장면이 바뀌는 곳에서 회차를 나눕니다', noOriginal: '저장된 원본이 없습니다. 같은 파일을 책 추가로 넣으면 다시 분석합니다.', redoDone: (n: number): string => `${n > 1 ? `${n}권을 ` : ''}다시 분석했습니다.`,
