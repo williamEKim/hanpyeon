@@ -60,14 +60,15 @@ for (const e of ['resize', 'scroll']) window.visualViewport?.addEventListener(e,
 function ask(title: string, text: string, ok: string, danger = false): Promise<boolean> { return new Promise(r => { const s = sheet(title, h('p', { class: 'sub' }, text), h('div', { class: 'row2' }, h('button', { class: 'btn', onclick: () => { s.close(); r(false); } }, T.cancel), h('button', { class: 'btn ' + (danger ? 'danger' : 'pri'), onclick: () => { s.close(); r(true); } }, ok))); }); }
 
 /* ---------- 설정 ---------- */
-const DEF = { font: 'pretendard', size: 18, lh: 1.85, pad: 22, gap: 0.9, indent: false, just: false, theme: 'dark', target: 5000, desc: false, notes: false, flow: true, ai: false, ink: {} as Record<string, [number, number]>, rate: 1, pitch: 3, voice: {} as Record<string, string> };
+const DEF = { font: 'pretendard', size: 18, lh: 1.85, pad: 22, gap: 0.9, indent: false, just: false, theme: 'dark', target: 5000, desc: false, notes: false, flow: true, ai: false, ink: {} as Record<string, [number, number]>, rate: 1, pitch: 3, voice: {} as Record<string, string>, ui: 1 };
+const SIZES = [0.9, 1, 1.12, 1.25];
 type Cfg = typeof DEF; let cfg: Cfg = { ...DEF };
 try { cfg = { ...DEF, ...JSON.parse(localStorage.getItem('cfg') || '{}') }; } catch { /* 기본값 사용 */ }
 const setCfg = (p: Partial<Cfg>) => { cfg = { ...cfg, ...p }; try { localStorage.setItem('cfg', JSON.stringify(cfg)); } catch { /* 저장 불가 */ } paint(); };
 const FONTS = (): [string, string, string][] => [['pretendard', T.fPre, "'Pretendard Variable',sans-serif"], ['ridi', T.fRidi, "'RIDIBatang',serif"], ['nanum', T.fNanum, "'Nanum Myeongjo Web',serif"], ['sys', T.fSys, "-apple-system,'Apple SD Gothic Neo',sans-serif"]];
 const inkIn = (k: string) => inkOf(cfg.ink?.[k]);
 const THEMES = (): [string, string, string, string][] => ([['dark', T.thDark], ['black', T.thBlack], ['sepia', T.thSepia], ['light', T.thLight]] as const).map(([k, n]) => [k, n, PAPER[k].bg, ink(k, ...inkIn(k))]);
-function paint() { const r = document.documentElement.style, f = FONTS().find(x => x[0] === cfg.font) || FONTS()[0], t = THEMES().find(x => x[0] === cfg.theme) || THEMES()[0]; r.setProperty('--rf', f[2]); r.setProperty('--rs', cfg.size + 'px'); r.setProperty('--rl', String(cfg.lh)); r.setProperty('--rp', cfg.pad + 'px'); r.setProperty('--rg', cfg.gap + 'em'); r.setProperty('--ri', cfg.indent ? '1em' : '0'); r.setProperty('--ra', cfg.just ? 'justify' : 'left'); r.setProperty('--rb', t[2]); r.setProperty('--rc', t[3]); document.documentElement.classList.toggle('night', !/sepia|light/.test(cfg.theme)); r.setProperty('--rn', /sepia|light/.test(cfg.theme) ? '#5b38d6' : '#a590ff'); }
+function paint() { const r = document.documentElement.style, f = FONTS().find(x => x[0] === cfg.font) || FONTS()[0], t = THEMES().find(x => x[0] === cfg.theme) || THEMES()[0], ui = SIZES.includes(cfg.ui) ? cfg.ui : 1; r.fontSize = 16 * ui + 'px'; document.documentElement.classList.toggle('big', ui > 1.1); r.setProperty('--rf', f[2]); r.setProperty('--rs', cfg.size + 'px'); r.setProperty('--rl', String(cfg.lh)); r.setProperty('--rp', cfg.pad + 'px'); r.setProperty('--rg', cfg.gap + 'em'); r.setProperty('--ri', cfg.indent ? '1em' : '0'); r.setProperty('--ra', cfg.just ? 'justify' : 'left'); r.setProperty('--rb', t[2]); r.setProperty('--rc', t[3]); document.documentElement.classList.toggle('night', !/sepia|light/.test(cfg.theme)); r.setProperty('--rn', /sepia|light/.test(cfg.theme) ? '#5b38d6' : '#a590ff'); }
 paint();
 
 /* ---------- 읽음 기록: 블록 구간으로 저장해 다시 나눠도 유지된다 ---------- */
@@ -322,17 +323,17 @@ function viewReader(b: Book, blocks: Block[], i: number) {
   const nav = (d: number) => { const j = i + d; if (j < 0) return toast(T.isFirst); if (j >= eps.length) return toast(T.isLast); if (d > 0) done(); target = j; location.replace(`#/r/${b.id}/${j}`); };
   let target = -1;
   const bar = h('i', {}), pctEl = h('b', { class: 'pct' }, '0%');
-  const tt = h('strong', { class: 'clip' }), ts = h('span', { class: 'sub clip' }), pv = h('button', { onclick: () => nav(-1) }, icon('back'), T.prev) as HTMLButtonElement, nx = h('button', { onclick: () => nav(1) }, T.next, icon('next')) as HTMLButtonElement;
+  const tt = h('strong', { class: 'clip2' }), ts = h('span', { class: 'sub clip' }), pv = h('button', { onclick: () => nav(-1) }, icon('back'), T.prev) as HTMLButtonElement, nx = h('button', { onclick: () => nav(1) }, T.next, icon('next')) as HTMLButtonElement;
   const top = h('header', { class: 'rt' }, ib('back', T.toEpisodes, () => { flush(); location.replace(`#/b/${b.id}`); }), h('div', { class: 'grow' }, tt, ts), canListen && ib('phones', T.listen, () => listen()), b.file && ib('page', T.original, () => original()));
   const deck = h('div', { class: 'deck', role: 'group', 'aria-label': T.listen }), bot = h('footer', { class: 'rb' }, h('div', { class: 'bar' }, bar), deck, h('div', { class: 'rbn' }, pv, h('button', { onclick: toc }, icon('list'), T.list), h('button', { onclick: opts }, icon('gear'), T.settings), nx));
-  const end = h('section', { class: 'fin' }), tail = () => { const l = secs.at(-1)!.i; end.replaceChildren(h('p', { class: 'sub' }, T.epEnd(l + 1)), l < eps.length - 1 ? h('button', { class: 'btn pri nx', onclick: () => jump(l + 1) }, h('span', { class: 'grow' }, h('small', {}, T.nextEp(l + 2)), h('strong', { class: 'clip' }, eps[l + 1].title)), icon('next')) : h('p', {}, T.isLast), h('button', { class: 'btn', onclick: () => { flush(); location.replace(`#/b/${b.id}`); } }, T.episodes)); };
+  const end = h('section', { class: 'fin' }), tail = () => { const l = secs.at(-1)!.i; end.replaceChildren(h('p', { class: 'sub' }, T.epEnd(l + 1)), l < eps.length - 1 ? h('button', { class: 'btn pri nx', onclick: () => jump(l + 1) }, h('span', { class: 'grow' }, h('small', {}, T.nextEp(l + 2)), h('strong', { class: 'clip2' }, eps[l + 1].title)), icon('next')) : h('p', {}, T.isLast), h('button', { class: 'btn', onclick: () => { flush(); location.replace(`#/b/${b.id}`); } }, T.episodes)); };
   /* ---------- 듣기 ---------- */
   let ear: ReturnType<typeof listener> | null = null, touched = 0; const lang = b.lang || 'ko', HL = 'say', css = (globalThis as any).CSS, Hi = (globalThis as any).Highlight;
   const part = (k: number) => { const n = nodes[k]; if (!n) return undefined; const x = blocks[n[0]]; return x.t === 'img' || x.t === 'code' || x.t === 'break' || !x.s.trim() ? null : { el: n[1], s: x.s, head: x.t === 'h' }; };
   const secOf = (k: number) => secs.find(x => nodes[k][0] >= x.e.start && nodes[k][0] < x.e.end), unmark = () => { css?.highlights?.delete(HL); root.querySelector('.saying')?.classList.remove('saying'); };
   const show = (el: HTMLElement, r: Range | null) => {
     unmark(); if (r && Hi && css?.highlights) css.highlights.set(HL, new Hi(r)); else el.classList.add('saying');
-    if (Date.now() - touched < 4000) return; const q = (r || el).getBoundingClientRect(); if (q.top < 70 || q.bottom > innerHeight - 130) scrollTo({ top: scrollY + q.top - innerHeight * 0.28, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); // 손으로 넘기는 동안에는 따라가지 않는다
+    if (Date.now() - touched < 4000) return; const q = (r || el).getBoundingClientRect(); if (q.top < 90 || q.bottom > innerHeight - 130) scrollTo({ top: scrollY + q.top - innerHeight * 0.28, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); // 손으로 넘기는 동안에는 따라가지 않는다
   };
   const paintDeck = () => { if (!ear) return; const on = ear.on; deck.replaceChildren(ib('x', T.listenEnd, unlisten), ib('prevS', T.sayPrev, () => ear?.step(-1)), ib(on ? 'pause' : 'play', on ? T.sayPause : T.sayPlay, () => { if (ear?.on) ear.pause(); else { touched = 0; ear?.play(); } }), h('span', {}), ib('nextS', T.sayNext, () => ear?.step(1)), h('button', { class: 'spd', 'aria-label': T.saySet, onclick: earOpts }, `${cfg.rate.toFixed(1)}×`, icon('gear'))); };
   function listen() {
@@ -381,7 +382,7 @@ function viewReader(b: Book, blocks: Block[], i: number) {
   scrollTo(0, 0); const begin = () => { if (dead) return; if (at) restore(at); ly = scrollY; ready = true; prog(); flush(); if (autoListen === b.id) listen(); autoListen = ''; };
   (document.fonts?.ready ?? Promise.resolve()).then(() => requestAnimationFrame(begin));
   const keep = (f: () => void) => { quiet = performance.now() + 500; const p = here(); f(); requestAnimationFrame(() => restore(p)); };
-  function toc() { const s = sheet(`${T.eps} ${eps.length}`, h('ol', { class: 'eps' }, eps.map((x, k) => h('li', {}, h('button', { class: (isRead(b, x) ? 'rd ' : '') + (k === i ? 'cur' : ''), onclick: () => { s.close(); if (k !== i) { target = k; location.replace(`#/r/${b.id}/${k}`); } } }, h('span', { class: 'ep' }, `EP.${k + 1}`), h('strong', { class: 'grow clip' }, x.title)))))); s.el.querySelector('.cur')?.scrollIntoView({ block: 'center' }); }
+  function toc() { const s = sheet(`${T.eps} ${eps.length}`, h('ol', { class: 'eps' }, eps.map((x, k) => h('li', {}, h('button', { class: (isRead(b, x) ? 'rd ' : '') + (k === i ? 'cur' : ''), onclick: () => { s.close(); if (k !== i) { target = k; location.replace(`#/r/${b.id}/${k}`); } } }, h('span', { class: 'ep' }, `EP.${k + 1}`), h('strong', { class: 'grow' }, h('span', { class: 'clip2' }, x.title))))))); s.el.querySelector('.cur')?.scrollIntoView({ block: 'center' }); }
   function opts() {
     const body = h('div', { class: 'ro' }), step = (lab: string, val: string, dn: () => void, up: () => void, run: (f: () => void) => void = f => { keep(f); draw(); }) => h('div', { class: 'stp' }, h('span', { class: 'grow' }, lab), h('div', { class: 'num' }, h('button', { 'aria-label': T.less(lab), onclick: () => run(dn) }, icon('minus')), h('b', {}, val), h('button', { 'aria-label': T.more(lab), onclick: () => run(up) }, icon('plus')))), cl = (v: number, a: number, z: number) => Math.min(z, Math.max(a, +v.toFixed(2)));
     const tone = (k: number, l: number) => { setCfg({ ink: { ...cfg.ink, [cfg.theme]: [k, l] } }); draw(); };
@@ -403,11 +404,13 @@ function viewReader(b: Book, blocks: Block[], i: number) {
 
 /* ---------- 설정 ---------- */
 function langPicker(after: () => void) { return h('div', { class: 'seg', role: 'group', 'aria-label': 'Language / 언어' }, ([['', T.langAuto], ['ko', '한국어'], ['en', 'English']] as const).map(([k, n]) => h('button', { class: langChoice() === k ? 'on' : '', 'aria-pressed': String(langChoice() === k), onclick: () => { setLang(k); paint(); after(); } }, n))); }
+function sizePicker(): HTMLElement { const w = h('div', { class: 'seg', role: 'group', 'aria-label': T.uiSize }), draw = () => w.replaceChildren(...[T.uiS, T.uiM, T.uiL, T.uiXL].map((n, k) => h('button', { class: cfg.ui === SIZES[k] ? 'on' : '', 'aria-pressed': String(cfg.ui === SIZES[k]), onclick: () => { setCfg({ ui: SIZES[k] }); draw(); } }, n))); draw(); return w; }
 async function viewSettings() {
   const est = await navigator.storage?.estimate?.().catch(() => null), per = await navigator.storage?.persisted?.().catch(() => false), inc = h('input', { type: 'checkbox', role: 'switch' }) as HTMLInputElement;
   const mb = (n = 0) => n > 1e9 ? (n / 1e9).toFixed(1) + 'GB' : Math.round(n / 1e6) + 'MB';
   return h('main', { class: 'pg set' }, h('header', { class: 'top' }, ib('back', T.toLibrary, () => go(home)), h('h1', {}, T.settings)),
     h('section', { class: 'card' }, h('h2', {}, T.lang), langPicker(route)),
+    h('section', { class: 'card' }, h('h2', {}, T.uiSize), sizePicker(), h('p', { class: 'sub' }, T.uiSizeBody)),
     h('section', { class: 'card' }, h('h2', {}, T.howTo), !installed() && h('button', { class: 'btn', onclick: install }, T.installApp), h('button', { class: 'btn', onclick: () => tour() }, T.showHowTo)),
     h('section', { class: 'card' }, h('h2', {}, T.reader), h('label', { class: 'stp' }, h('span', { class: 'grow' }, T.flow), h('input', { type: 'checkbox', role: 'switch', checked: cfg.flow, onchange: () => setCfg({ flow: !cfg.flow }) }))),
     await autoCard(),

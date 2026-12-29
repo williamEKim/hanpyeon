@@ -19,3 +19,5 @@ const TOY = /^(eddy|flo|grandma|grandpa|reed|rocko|sandy|shelley|albert|bad news
 /** 책 언어에 맞고 기기 안에서 도는 음성만. 책 내용이 밖으로 나가는 음성은 뺀다 */
 export const usable = <V extends Voice>(l: V[], lang: string): V[] => { const seen = new Set<string>(); return l.filter(v => v.localService && v.lang.toLowerCase().replace('_', '-').startsWith(lang) && !seen.has(v.voiceURI) && seen.add(v.voiceURI)).sort((a, b) => Number(TOY.test(a.name)) - Number(TOY.test(b.name)) || a.name.localeCompare(b.name)); };
 export const PITCH = [0.7, 0.85, 1, 1.15, 1.3];
+/** 끊김을 줄이려고 짧은 문장을 이어서 한 번에 읽는다. ends[i] = i번째 문장이 끝나는 글자 위치 */
+export function bundle(s: string, l: Span[], from: number, max = 200): { text: string; ends: number[] } { let text = ''; const ends: number[] = []; for (let i = from; i < l.length; i++) { const t = spoken(s.slice(...l[i])); if (i > from && text.length + t.length > max) break; text += (text && t ? ' ' : '') + t; ends.push(text.length); } return { text, ends }; }

@@ -121,6 +121,7 @@ Use only numbers from the list, and output only this JSON with no explanation.
   listen: 'Listen', listenEnd: 'Stop listening', sayPrev: 'Previous sentence', sayNext: 'Next sentence', sayPlay: 'Play', sayPause: 'Pause', saySet: 'Listening settings', sayRate: 'Speed', sayPitch: 'Pitch', sayVoice: 'Voice', voiceNone: 'This device does not list its voices, so the default voice is used.',
   sleep: 'Stop automatically', sleepLeft: n => `Stop automatically (${n} min left)`, sleepOff: 'Off', minN: n => `${n} min`, sleepEp: 'This episode', slept: 'Stopped listening as you set.',
   sayNote: 'This is experimental. It stops when the screen turns off or you switch apps.', noVoice: 'This device has no offline voice for this book\'s language. Download one in your phone\'s text-to-speech settings, then reopen the app.', noStart: 'Speech could not start. Tap play again. If it keeps failing, check your phone\'s text-to-speech settings.',
+  uiSize: 'Interface size', uiS: 'Small', uiM: 'Normal', uiL: 'Large', uiXL: 'Extra large', uiSizeBody: 'Changes menus, buttons and lists. Change the book text size from Settings while reading.',
   fontSize: "Text size",
   lineH: "Line spacing",
   paraGap: "Paragraph spacing",
