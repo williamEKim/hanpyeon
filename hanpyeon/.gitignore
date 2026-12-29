@@ -1,0 +1,16 @@
+node_modules/
+dist/
+public/pdfjs/
+public/notices.txt
+.vercel/
+.env*
+.DS_Store
+*.log
+__pycache__/
+
+# 책과 백업은 저장소에 올리지 않는다 (테스트용 합성 PDF만 예외)
+*.pdf
+*.epub
+*.docx
+*.zip
+!tests/fixtures/*.pdf
