@@ -117,6 +117,7 @@ Use only numbers from the list, and output only this JSON with no explanation.
   list: "List",
   next: "Next",
   episodes: "Episode list",
+  inkColor: 'Text color', inkBase: 'Default', inkCream: 'Cream', inkBlue: 'Blue', inkSage: 'Sage', inkLevel: 'Text brightness',
   fontSize: "Text size",
   lineH: "Line spacing",
   paraGap: "Paragraph spacing",

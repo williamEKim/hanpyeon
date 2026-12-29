@@ -9,6 +9,7 @@ import { hiddenNotes, noteBody } from './core/notes.ts';
 import { exportAll, importAll, save } from './backup.ts';
 import * as auto from './auto.ts';
 import { byTitle, cleanName, flip, folders, FOLDER_MAX, freeName, guess, shown, state } from './core/shelf.ts';
+import { ink, LEVELS, PAPER, pick as inkOf } from './core/ink.ts';
 import { snaps } from './db.ts';
 import { fitViewport } from './viewport.ts';
 import { installed, onInstallChange, promptInstall, splitStorage, way } from './install.ts';
@@ -57,12 +58,13 @@ for (const e of ['resize', 'scroll']) window.visualViewport?.addEventListener(e,
 function ask(title: string, text: string, ok: string, danger = false): Promise<boolean> { return new Promise(r => { const s = sheet(title, h('p', { class: 'sub' }, text), h('div', { class: 'row2' }, h('button', { class: 'btn', onclick: () => { s.close(); r(false); } }, T.cancel), h('button', { class: 'btn ' + (danger ? 'danger' : 'pri'), onclick: () => { s.close(); r(true); } }, ok))); }); }
 
 /* ---------- 설정 ---------- */
-const DEF = { font: 'pretendard', size: 18, lh: 1.85, pad: 22, gap: 0.9, indent: false, just: false, theme: 'dark', target: 5000, desc: false, notes: false, flow: true, ai: false };
+const DEF = { font: 'pretendard', size: 18, lh: 1.85, pad: 22, gap: 0.9, indent: false, just: false, theme: 'dark', target: 5000, desc: false, notes: false, flow: true, ai: false, ink: {} as Record<string, [number, number]> };
 type Cfg = typeof DEF; let cfg: Cfg = { ...DEF };
 try { cfg = { ...DEF, ...JSON.parse(localStorage.getItem('cfg') || '{}') }; } catch { /* 기본값 사용 */ }
 const setCfg = (p: Partial<Cfg>) => { cfg = { ...cfg, ...p }; try { localStorage.setItem('cfg', JSON.stringify(cfg)); } catch { /* 저장 불가 */ } paint(); };
 const FONTS = (): [string, string, string][] => [['pretendard', T.fPre, "'Pretendard Variable',sans-serif"], ['ridi', T.fRidi, "'RIDIBatang',serif"], ['nanum', T.fNanum, "'Nanum Myeongjo Web',serif"], ['sys', T.fSys, "-apple-system,'Apple SD Gothic Neo',sans-serif"]];
-const THEMES = (): [string, string, string, string][] => [['dark', T.thDark, '#17171a', '#cfcfd6'], ['black', T.thBlack, '#000000', '#b9b9c0'], ['sepia', T.thSepia, '#f3ead9', '#43382a'], ['light', T.thLight, '#ffffff', '#222226']];
+const inkIn = (k: string) => inkOf(cfg.ink?.[k]);
+const THEMES = (): [string, string, string, string][] => ([['dark', T.thDark], ['black', T.thBlack], ['sepia', T.thSepia], ['light', T.thLight]] as const).map(([k, n]) => [k, n, PAPER[k].bg, ink(k, ...inkIn(k))]);
 function paint() { const r = document.documentElement.style, f = FONTS().find(x => x[0] === cfg.font) || FONTS()[0], t = THEMES().find(x => x[0] === cfg.theme) || THEMES()[0]; r.setProperty('--rf', f[2]); r.setProperty('--rs', cfg.size + 'px'); r.setProperty('--rl', String(cfg.lh)); r.setProperty('--rp', cfg.pad + 'px'); r.setProperty('--rg', cfg.gap + 'em'); r.setProperty('--ri', cfg.indent ? '1em' : '0'); r.setProperty('--ra', cfg.just ? 'justify' : 'left'); r.setProperty('--rb', t[2]); r.setProperty('--rc', t[3]); document.documentElement.classList.toggle('night', !/sepia|light/.test(cfg.theme)); r.setProperty('--rn', /sepia|light/.test(cfg.theme) ? '#5b38d6' : '#a590ff'); }
 paint();
 
@@ -316,13 +318,13 @@ function viewReader(b: Book, blocks: Block[], i: number) {
   const tap = () => { if (String(getSelection())) return; clearTimeout(hide); ui(!document.body.classList.contains('ui')); };
   const nav = (d: number) => { const j = i + d; if (j < 0) return toast(T.isFirst); if (j >= eps.length) return toast(T.isLast); if (d > 0) done(); target = j; location.replace(`#/r/${b.id}/${j}`); };
   let target = -1;
-  const bar = h('i', {}), pctEl = h('span', {}, '0%');
+  const bar = h('i', {}), pctEl = h('b', { class: 'pct' }, '0%');
   const tt = h('strong', { class: 'clip' }), ts = h('span', { class: 'sub clip' }), pv = h('button', { onclick: () => nav(-1) }, icon('back'), T.prev) as HTMLButtonElement, nx = h('button', { onclick: () => nav(1) }, T.next, icon('next')) as HTMLButtonElement;
   const top = h('header', { class: 'rt' }, ib('back', T.toEpisodes, () => { flush(); location.replace(`#/b/${b.id}`); }), h('div', { class: 'grow' }, tt, ts), b.file && ib('page', T.original, () => original()));
-  const bot = h('footer', { class: 'rb' }, h('div', { class: 'bar' }, bar), h('div', { class: 'rbn' }, pv, h('button', { onclick: toc }, icon('list'), T.list), pctEl, h('button', { onclick: opts }, icon('gear'), T.settings), nx));
+  const bot = h('footer', { class: 'rb' }, h('div', { class: 'bar' }, bar), h('div', { class: 'rbn' }, pv, h('button', { onclick: toc }, icon('list'), T.list), h('button', { onclick: opts }, icon('gear'), T.settings), nx));
   const end = h('section', { class: 'fin' }), tail = () => { const l = secs.at(-1)!.i; end.replaceChildren(h('p', { class: 'sub' }, T.epEnd(l + 1)), l < eps.length - 1 ? h('button', { class: 'btn pri nx', onclick: () => jump(l + 1) }, h('span', { class: 'grow' }, h('small', {}, T.nextEp(l + 2)), h('strong', { class: 'clip' }, eps[l + 1].title)), icon('next')) : h('p', {}, T.isLast), h('button', { class: 'btn', onclick: () => { flush(); location.replace(`#/b/${b.id}`); } }, T.episodes)); };
   const jump = (j: number) => { done(); target = j; location.replace(`#/r/${b.id}/${j}`); };
-  const face = () => { tt.textContent = e.title; ts.textContent = `EP.${i + 1} · ${b.title}`; pv.disabled = i === 0; nx.disabled = i === eps.length - 1; };
+  const face = () => { tt.textContent = e.title; ts.replaceChildren(`EP.${i + 1} · `, pctEl, ` · ${b.title}`); pv.disabled = i === 0; nx.disabled = i === eps.length - 1; };
   const body = h('div', {}, mount(i)); art = secs[0].art; const root = h('main', { class: 'rd-pg' }, top, body, end, bot); face(); tail();
   app.replaceChildren(root);
   const grow = () => { while (cfg.flow && ready && !dead && secs.length < FLOW && secs.at(-1)!.i < eps.length - 1 && end.getBoundingClientRect().top < innerHeight * 2.5) { body.append(mount(secs.at(-1)!.i + 1)); tail(); } };
@@ -348,11 +350,16 @@ function viewReader(b: Book, blocks: Block[], i: number) {
   const keep = (f: () => void) => { quiet = performance.now() + 500; const p = here(); f(); requestAnimationFrame(() => restore(p)); };
   function toc() { const s = sheet(`${T.eps} ${eps.length}`, h('ol', { class: 'eps' }, eps.map((x, k) => h('li', {}, h('button', { class: (isRead(b, x) ? 'rd ' : '') + (k === i ? 'cur' : ''), onclick: () => { s.close(); if (k !== i) { target = k; location.replace(`#/r/${b.id}/${k}`); } } }, h('span', { class: 'ep' }, `EP.${k + 1}`), h('strong', { class: 'grow clip' }, x.title)))))); s.el.querySelector('.cur')?.scrollIntoView({ block: 'center' }); }
   function opts() {
-    const body = h('div', { class: 'ro' }), step = (lab: string, val: string, dn: () => void, up: () => void) => h('div', { class: 'stp' }, h('span', { class: 'grow' }, lab), h('div', { class: 'num' }, h('button', { 'aria-label': T.less(lab), onclick: () => { keep(dn); draw(); } }, icon('minus')), h('b', {}, val), h('button', { 'aria-label': T.more(lab), onclick: () => { keep(up); draw(); } }, icon('plus')))), cl = (v: number, a: number, z: number) => Math.min(z, Math.max(a, +v.toFixed(2)));
-    const draw = () => body.replaceChildren(h('div', { class: 'ths' }, THEMES().map(([k, n, bg, fg]) => h('button', { style: `background:${bg};color:${fg}`, class: cfg.theme === k ? 'on' : '', 'aria-pressed': String(cfg.theme === k), onclick: () => { setCfg({ theme: k }); draw(); } }, n))), h('div', { class: 'fts' }, FONTS().map(([k, n, f]) => h('button', { style: `font-family:${f}`, class: cfg.font === k ? 'on' : '', 'aria-pressed': String(cfg.font === k), onclick: () => { keep(() => setCfg({ font: k })); draw(); } }, n))),
+    const body = h('div', { class: 'ro' }), step = (lab: string, val: string, dn: () => void, up: () => void, run: (f: () => void) => void = f => { keep(f); draw(); }) => h('div', { class: 'stp' }, h('span', { class: 'grow' }, lab), h('div', { class: 'num' }, h('button', { 'aria-label': T.less(lab), onclick: () => run(dn) }, icon('minus')), h('b', {}, val), h('button', { 'aria-label': T.more(lab), onclick: () => run(up) }, icon('plus')))), cl = (v: number, a: number, z: number) => Math.min(z, Math.max(a, +v.toFixed(2)));
+    const tone = (k: number, l: number) => { setCfg({ ink: { ...cfg.ink, [cfg.theme]: [k, l] } }); draw(); };
+    const draw = () => body.replaceChildren(h('div', { class: 'ths' }, THEMES().map(([k, n, bg, fg]) => h('button', { style: `background:${bg};color:${fg}`, class: cfg.theme === k ? 'on' : '', 'aria-pressed': String(cfg.theme === k), onclick: () => { setCfg({ theme: k }); draw(); } }, n))),
+      h('div', { class: 'inks', role: 'group', 'aria-label': T.inkColor }, [T.inkBase, T.inkCream, T.inkBlue, T.inkSage].map((n, k) => h('button', { class: inkIn(cfg.theme)[0] === k ? 'on' : '', 'aria-pressed': String(inkIn(cfg.theme)[0] === k), onclick: () => tone(k, inkIn(cfg.theme)[1]) }, h('i', { style: `background:${ink(cfg.theme, k, inkIn(cfg.theme)[1])}` }), n))),
+      step(T.inkLevel, String(inkIn(cfg.theme)[1]), () => tone(inkIn(cfg.theme)[0], Math.max(1, inkIn(cfg.theme)[1] - 1)), () => tone(inkIn(cfg.theme)[0], Math.min(LEVELS, inkIn(cfg.theme)[1] + 1)), f => f()), // 색은 줄 위치를 바꾸지 않으므로 스크롤을 건드리지 않는다
+      h('div', { class: 'fts' }, FONTS().map(([k, n, f]) => h('button', { style: `font-family:${f}`, class: cfg.font === k ? 'on' : '', 'aria-pressed': String(cfg.font === k), onclick: () => { keep(() => setCfg({ font: k })); draw(); } }, n))),
       step(T.fontSize, String(cfg.size), () => setCfg({ size: cl(cfg.size - 1, 12, 34) }), () => setCfg({ size: cl(cfg.size + 1, 12, 34) })), step(T.lineH, cfg.lh.toFixed(2), () => setCfg({ lh: cl(cfg.lh - .1, 1.3, 2.8) }), () => setCfg({ lh: cl(cfg.lh + .1, 1.3, 2.8) })), step(T.paraGap, cfg.gap.toFixed(1), () => setCfg({ gap: cl(cfg.gap - .3, 0, 3) }), () => setCfg({ gap: cl(cfg.gap + .3, 0, 3) })), step(T.margin, String(cfg.pad), () => setCfg({ pad: cl(cfg.pad - 4, 6, 60) }), () => setCfg({ pad: cl(cfg.pad + 4, 6, 60) })),
       ...([['indent', T.indent], ['just', T.justify]] as const).map(([k, n]) => h('label', { class: 'stp' }, h('span', { class: 'grow' }, n), h('input', { type: 'checkbox', role: 'switch', checked: cfg[k], onchange: () => keep(() => setCfg({ [k]: !cfg[k] })) }))));
-    draw(); sheet(T.view, body, h('label', { class: 'stp' }, h('span', { class: 'grow' }, T.flow), h('input', { type: 'checkbox', role: 'switch', checked: cfg.flow, onchange: () => { flush(); setCfg({ flow: !cfg.flow }); route(); } })), linked.size > 0 && h('label', { class: 'stp' }, h('span', { class: 'grow' }, T.notesInline), h('input', { type: 'checkbox', role: 'switch', checked: cfg.notes, onchange: () => { flush(); setCfg({ notes: !cfg.notes }); route(); } })));
+    draw(); const s = sheet(T.view, body, h('label', { class: 'stp' }, h('span', { class: 'grow' }, T.flow), h('input', { type: 'checkbox', role: 'switch', checked: cfg.flow, onchange: () => { flush(); setCfg({ flow: !cfg.flow }); route(); } })), linked.size > 0 && h('label', { class: 'stp' }, h('span', { class: 'grow' }, T.notesInline), h('input', { type: 'checkbox', role: 'switch', checked: cfg.notes, onchange: () => { flush(); setCfg({ notes: !cfg.notes }); route(); } })));
+    s.el.parentElement!.classList.add('see'); // 바꾸는 색과 크기가 본문에서 바로 보이게 한다
   }
   async function original() {
     let n = (blocks[here().b]?.pg ?? 0) + 1, z = 1, my = 0; const box = h('div', { class: 'ob' }, T.opening), lab = h('span', {}, '');

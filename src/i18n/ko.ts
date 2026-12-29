@@ -116,6 +116,7 @@ export const ko = {
   list: "목록",
   next: "다음화",
   episodes: "회차 목록",
+  inkColor: '글자색', inkBase: '기본', inkCream: '크림', inkBlue: '블루', inkSage: '세이지', inkLevel: '글자 밝기',
   fontSize: "글자 크기",
   lineH: "줄 간격",
   paraGap: "문단 간격",
