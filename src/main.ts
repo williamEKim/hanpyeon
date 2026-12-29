@@ -60,7 +60,7 @@ for (const e of ['resize', 'scroll']) window.visualViewport?.addEventListener(e,
 function ask(title: string, text: string, ok: string, danger = false): Promise<boolean> { return new Promise(r => { const s = sheet(title, h('p', { class: 'sub' }, text), h('div', { class: 'row2' }, h('button', { class: 'btn', onclick: () => { s.close(); r(false); } }, T.cancel), h('button', { class: 'btn ' + (danger ? 'danger' : 'pri'), onclick: () => { s.close(); r(true); } }, ok))); }); }
 
 /* ---------- 설정 ---------- */
-const DEF = { font: 'pretendard', size: 18, lh: 1.85, pad: 22, gap: 0.9, indent: false, just: false, theme: 'dark', target: 5000, desc: false, notes: false, flow: true, ai: false, ink: {} as Record<string, [number, number]>, rate: 1, pitch: 3, voice: {} as Record<string, string>, ui: 1 };
+const DEF = { font: 'pretendard', size: 18, lh: 1.85, pad: 22, gap: 0.9, indent: false, just: false, theme: 'dark', target: 5000, desc: false, notes: false, flow: true, ai: false, ink: {} as Record<string, [number, number]>, rate: 1, pitch: 3, calm: false, voice: {} as Record<string, string>, ui: 1 };
 const SIZES = [0.9, 1, 1.12, 1.25];
 type Cfg = typeof DEF; let cfg: Cfg = { ...DEF };
 try { cfg = { ...DEF, ...JSON.parse(localStorage.getItem('cfg') || '{}') }; } catch { /* 기본값 사용 */ }
@@ -338,7 +338,7 @@ function viewReader(b: Book, blocks: Block[], i: number) {
   const paintDeck = () => { if (!ear) return; const on = ear.on; deck.replaceChildren(ib('x', T.listenEnd, unlisten), ib('prevS', T.sayPrev, () => ear?.step(-1)), ib(on ? 'pause' : 'play', on ? T.sayPause : T.sayPlay, () => { if (ear?.on) ear.pause(); else { touched = 0; ear?.play(); } }), h('span', {}), ib('nextS', T.sayNext, () => ear?.step(1)), h('button', { class: 'spd', 'aria-label': T.saySet, onclick: earOpts }, `${cfg.rate.toFixed(1)}×`, icon('gear'))); };
   function listen() {
     if (ear) return; const y = 60; let k = nodes.findIndex(x => x[1].getBoundingClientRect().bottom > y), j = 0; if (k < 0) k = 0;
-    let was = ''; ear = listener({ lang, part, show, tone: () => ({ rate: cfg.rate, pitch: cfg.pitch, voice: cfg.voice?.[lang] || '' }),
+    let was = ''; ear = listener({ lang, part, show, tone: () => ({ rate: cfg.rate, pitch: cfg.pitch, rest: cfg.calm ? 450 : 100, voice: cfg.voice?.[lang] || '' }),
       next: q => { const a = secOf(q), z = secOf(q - 1); if (sleepAt && Date.now() > sleepAt) { sleepAt = 0; toast(T.slept); return false; } if (a !== z && sleepEp) { sleepEp = false; toast(T.slept); return false; } return true; },
       change: () => { const now = `${ear?.on} ${cfg.rate}`; if (now !== was) { was = now; paintDeck(); } }, fail: w => sheet(T.listen, h('p', {}, w === 'voice' ? T.noVoice : T.noStart)),
       finish: () => { const l = secs.at(-1)!.i; if (sleepEp || sleepAt && Date.now() > sleepAt || l >= eps.length - 1) { sleepEp = false; sleepAt = 0; toast(l >= eps.length - 1 ? T.isLast : T.slept); paintDeck(); return; } autoListen = b.id; jump(l + 1); } });
@@ -350,7 +350,7 @@ function viewReader(b: Book, blocks: Block[], i: number) {
     const body = h('div', { class: 'ro' }), set = (p: Partial<Cfg>) => { setCfg(p); draw(); paintDeck(); ear?.again(); }, near = (v: number, a: number, z: number) => Math.min(z, Math.max(a, +v.toFixed(1)));
     const row = (lab: string, val: string, dn: () => void, up: () => void) => h('div', { class: 'stp' }, h('span', { class: 'grow' }, lab), h('div', { class: 'num' }, h('button', { 'aria-label': T.less(lab), onclick: dn }, icon('minus')), h('b', {}, val), h('button', { 'aria-label': T.more(lab), onclick: up }, icon('plus'))));
     const draw = () => { const l = voices(lang), v = l.find(x => x.voiceURI === cfg.voice?.[lang]) || l[0], left = sleepAt ? Math.max(1, Math.ceil((sleepAt - Date.now()) / 6e4)) : 0;
-      body.replaceChildren(row(T.sayRate, cfg.rate.toFixed(1), () => set({ rate: near(cfg.rate - .1, .5, 2) }), () => set({ rate: near(cfg.rate + .1, .5, 2) })), row(T.sayPitch, String(cfg.pitch), () => set({ pitch: near(cfg.pitch - 1, 1, 5) }), () => set({ pitch: near(cfg.pitch + 1, 1, 5) })),
+      body.replaceChildren(h('div', { class: 'seg', role: 'group', 'aria-label': T.saySet }, ([[T.sayPlain, false, 1], [T.sayCalm, true, .9]] as const).map(([n, c, r]) => h('button', { class: cfg.calm === c ? 'on' : '', 'aria-pressed': String(cfg.calm === c), onclick: () => set({ calm: c, rate: r, pitch: 3 }) }, n))), h('p', { class: 'sub' }, T.sayCalmBody), row(T.sayRate, cfg.rate.toFixed(1), () => set({ rate: near(cfg.rate - .1, .5, 2) }), () => set({ rate: near(cfg.rate + .1, .5, 2) })), row(T.sayPitch, String(cfg.pitch), () => set({ pitch: near(cfg.pitch - 1, 1, 5) }), () => set({ pitch: near(cfg.pitch + 1, 1, 5) })),
         h('h3', {}, T.sayVoice), l.length ? h('div', { class: 'fts vcs' }, l.map(x => h('button', { class: x === v ? 'on' : '', 'aria-pressed': String(x === v), onclick: () => set({ voice: { ...cfg.voice, [lang]: x.voiceURI } }) }, h('span', { class: 'clip' }, x.name.replace(/\s*\(.*\)$/, ''))))) : h('p', { class: 'sub' }, T.voiceNone),
         h('h3', {}, left ? T.sleepLeft(left) : T.sleep), h('div', { class: 'seg' }, ([[T.sleepOff, !sleepAt && !sleepEp, () => { sleepAt = 0; sleepEp = false; }], [T.minN(15), false, () => { sleepAt = Date.now() + 9e5; sleepEp = false; }], [T.minN(30), false, () => { sleepAt = Date.now() + 18e5; sleepEp = false; }], [T.sleepEp, sleepEp, () => { sleepAt = 0; sleepEp = true; }]] as [string, boolean, () => void][]).map(([n, on, f]) => h('button', { class: on ? 'on' : '', 'aria-pressed': String(on), onclick: () => { f(); draw(); } }, n))),
         h('p', { class: 'sub' }, T.sayNote)); };
@@ -417,7 +417,7 @@ async function viewSettings() {
     h('section', { class: 'card' }, h('h2', {}, T.manualBackup), h('p', { class: 'sub' }, T.manualBackupBody), h('label', { class: 'stp' }, h('span', { class: 'grow' }, T.withPdf), inc),
       h('div', { class: 'row2' }, h('button', { class: 'btn', onclick: async (e: any) => { const t = e.currentTarget; t.disabled = true; try { const bl = await exportAll(inc.checked); const nm = `hanpyeon-${new Date().toISOString().slice(0, 10)}.zip`; const s = sheet(T.backupReady, h('p', { class: 'sub' }, `${nm} · ${mb(bl.size) === '0MB' ? T.under1 : mb(bl.size)}`), h('button', { class: 'btn pri', onclick: async () => { s.close(); if (await save(bl, nm)) await auto.markOut(); } }, T.saveFile)); } catch (x: any) { toast(`${T.backupFail} ${x.message}`); } t.disabled = false; } }, T.makeBackup), h('button', { class: 'btn', onclick: () => chooseFile('.zip,application/zip', false, async ([f]) => { if (!await ask(T.loadBackup, T.loadBackupBody, T.load)) return; try { toast(T.loaded(await importAll(f))); } catch (x: any) { toast(x.message); } }) }, T.load))),
     h('section', { class: 'card' }, h('h2', {}, T.storage), h('p', { class: 'sub' }, `${T.usage(mb(est?.usage))} ${per ? T.kept : T.notKept}`), h('p', { class: 'sub' }, T.localOnly)),
-    h('section', { class: 'card' }, h('h2', {}, T.advanced), h('label', { class: 'stp' }, h('span', { class: 'grow' }, T.aiOn), h('input', { type: 'checkbox', role: 'switch', checked: cfg.ai, onchange: () => setCfg({ ai: !cfg.ai }) })), h('p', { class: 'sub' }, T.aiOnBody), h('a', { class: 'btn', href: './voice.html' }, T.voiceTry)),
+    h('section', { class: 'card' }, h('h2', {}, T.advanced), h('label', { class: 'stp' }, h('span', { class: 'grow' }, T.aiOn), h('input', { type: 'checkbox', role: 'switch', checked: cfg.ai, onchange: () => setCfg({ ai: !cfg.ai }) })), h('p', { class: 'sub' }, T.aiOnBody)),
     h('section', { class: 'card' }, h('h2', {}, T.license), h('p', { class: 'sub' }, `${T.app} ${__VERSION__}`), h('p', { class: 'sub' }, '© 2026 William Dongyeon Kim · Apache License 2.0'), h('p', { class: 'sub' }, T.fontLic), h('button', { class: 'btn', onclick: async () => { const t = await fetch('./notices.txt').then(r => r.text()).catch(() => T.noticeFail); sheet(T.oss, h('pre', { class: 'lic' }, t)); } }, T.ossShow)));
 }
 
@@ -476,6 +476,7 @@ async function autoCard() {
 }
 
 fitViewport(); addEventListener('hashchange', route); history.scrollRestoration = 'manual';
+globalThis.caches?.delete('voice-model').catch(() => {}); // 음성 모델 시험(0.10.2~0.10.4)에서 받은 파일을 비운다
 purge(30000).catch(() => {}); initLang(async () => (await books()).length > 0).then(route);
 addEventListener('dragover', e => e.preventDefault()); addEventListener('drop', e => { e.preventDefault(); const f = [...e.dataTransfer?.files || []]; if (f.length) doImport(f); });
 if ('serviceWorker' in navigator && import.meta.env.PROD) navigator.serviceWorker.register('./sw.js').then(r => {

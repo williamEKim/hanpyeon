@@ -6,7 +6,7 @@ export const voices = (lang: string) => canListen ? usable(speechSynthesis.getVo
 const onlineOnly = (lang: string) => { const all = speechSynthesis.getVoices(); return all.length > 0 && !usable(all, lang).length; };
 if (canListen) speechSynthesis.getVoices(); // 목록을 늦게 주는 브라우저가 있어 미리 한 번 부른다
 export interface Part { el: HTMLElement; s: string; head?: boolean }
-export interface Tone { rate: number; pitch: number; voice: string }
+export interface Tone { rate: number; pitch: number; rest: number; voice: string }
 interface Host { lang: string; part: (k: number) => Part | null | undefined; tone: () => Tone; next: (k: number) => boolean; show: (el: HTMLElement, r: Range | null) => void; change: () => void; fail: (why: 'voice' | 'start') => void; finish: () => void }
 /** 본문 요소 안에서 글자 위치 [a, z)에 해당하는 범위. 주석 번호는 원문 글자가 아니라서 건너뛴다 */
 export function rangeIn(el: HTMLElement, [a, z]: Span): Range | null {
@@ -30,9 +30,9 @@ export function listener(o: Host) {
   const settle = (d: 1 | -1): boolean => { for (;;) { const p = o.part(k); if (p === undefined) return false; if (p && spans(k).length) { if (j < 0) j = spans(k).length - 1; if (j < spans(k).length) return true; } k += d; j = d > 0 ? 0 : -1; if (k < 0) { k = 0; j = 0; return settle(1); } } };
   const mark = () => { const p = o.part(k); if (p && spans(k)[j]) o.show(p.el, rangeIn(p.el, spans(k)[j])); };
   const say = () => {
-    if (!on) return; const me = ++id, p = o.part(k)!, t = o.tone(), j0 = j, { text, ends } = bundle(p.s, spans(k), j); mark(); o.change();
+    if (!on) return; const me = ++id, p = o.part(k)!, t = o.tone(), j0 = j, { text, ends } = bundle(p.s, spans(k), j, o.lang); mark(); o.change();
     let heard = 0, told = false;
-    const done = () => { if (me !== id) return; clearInterval(dog); const k0 = k, head = p.head; if (heard && !told && text.length > 20) pace = Math.min(40, Math.max(2, pace * 0.5 + text.length / ((performance.now() - heard) / 1000) / t.rate * 0.5)); j = j0 + ends.length; if (!settle(1)) { on = false; wake(false); o.finish(); return; } if (k !== k0 && !o.next(k)) { stop(); mark(); return; } gap = window.setTimeout(say, k === k0 ? 0 : head ? 350 : 100); };
+    const done = () => { if (me !== id) return; clearInterval(dog); const k0 = k, head = p.head; if (heard && !told && text.length > 20) pace = Math.min(40, Math.max(2, pace * 0.5 + text.length / ((performance.now() - heard) / 1000) / t.rate * 0.5)); j = j0 + ends.length; if (!settle(1)) { on = false; wake(false); o.finish(); return; } if (k !== k0 && !o.next(k)) { stop(); mark(); return; } gap = window.setTimeout(say, k === k0 ? 0 : head ? t.rest + 250 : t.rest); };
     if (!text) { gap = window.setTimeout(done, 0); return; }
     const u = new SpeechSynthesisUtterance(text), l = usable(syn.getVoices(), o.lang), v = l.find(x => x.voiceURI === t.voice) || l[0]; if (v) u.voice = v; u.lang = v?.lang || (o.lang === 'ko' ? 'ko-KR' : 'en-US'); u.rate = t.rate; u.pitch = PITCH[t.pitch - 1] ?? 1;
     let began = false, idle = 0, waited = 0; u.onstart = () => { began = true; heard ||= performance.now(); };

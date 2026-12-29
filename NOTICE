@@ -6,10 +6,3 @@ https://github.com/williamEKim/hanpyeon
 
 Bundled fonts and third-party libraries are covered by their own licenses.
 See THIRD_PARTY_NOTICES.txt.
-
-Korean pronunciation rules in src/voice/g2p-rules.json and src/voice/g2p.ts are
-adapted and modified from g2pkk (https://github.com/harmlessman/g2pkk), based on
-g2pK by Kyubyong Park, Apache License 2.0.
-
-The voice test page uses ONNX Runtime Web (Microsoft, MIT) and the symbol table of
-MeloTTS (MyShell.ai, MIT). The voice model is not part of this repository.

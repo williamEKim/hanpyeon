@@ -121,7 +121,7 @@ export const ko = {
   sleep: '자동으로 멈추기', sleepLeft: (n: number): string => `자동으로 멈추기 (${n}분 남음)`, sleepOff: '끔', minN: (n: number): string => `${n}분`, sleepEp: '이번 화까지', slept: '설정한 대로 듣기를 멈췄습니다.',
   sayNote: '시험 기능입니다. 화면이 꺼지거나 다른 앱으로 가면 멈춥니다.', noVoice: '이 책의 언어를 읽을 기기 음성이 없습니다. 휴대폰 설정의 음성 출력(TTS)에서 음성을 내려받은 뒤 앱을 다시 열어 주세요.', noStart: '음성을 시작하지 못했습니다. 재생을 다시 눌러 주세요. 계속 안 되면 휴대폰의 음성 출력(TTS) 설정을 확인해 주세요.',
   uiSize: '화면 크기', uiS: '작게', uiM: '보통', uiL: '크게', uiXL: '아주 크게', uiSizeBody: '메뉴와 버튼, 목록 크기를 바꿉니다. 본문 글자는 읽기 화면의 설정에서 바꿉니다.',
-  voiceTry: 'AI 음성 시험 페이지',
+  sayPlain: '기본', sayCalm: '차분하게', sayCalmBody: '차분하게는 조금 천천히 읽고 문단 사이를 더 쉽니다. 치직거리면 높낮이를 3에 두세요.',
   fontSize: "글자 크기",
   lineH: "줄 간격",
   paraGap: "문단 간격",

@@ -1,7 +1,6 @@
 node_modules/
 dist/
 public/pdfjs/
-public/ort/
 public/notices.txt
 .vercel/
 .env*
