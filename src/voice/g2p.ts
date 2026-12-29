@@ -28,8 +28,8 @@ export function number(n: string, next = ''): string {
 const ABC: Record<string, string> = Object.fromEntries('A에이 B비 C씨 D디 E이 F에프 G지 H에이치 I아이 J제이 K케이 L엘 M엠 N엔 O오 P피 Q큐 R알 S에스 T티 U유 V브이 W더블유 X엑스 Y와이 Z지'.split(' ').map(x => [x[0], x.slice(1)]));
 /** 읽을 수 있는 한글과 문장 부호만 남긴다 */
 export const plain = (s: string) => s.replace(/[\u3400-\u9fff\uf900-\ufaff]+/g, '').replace(/[[({（〈《「『][\s,.·]*[\])}）〉》」』]/g, '').replace(/(\d[\d,]*)\.(\d+)/g, (_, a, b) => `${number(a)}점 ${[...b as string].map(c => c === '0' ? '영' : D[+c]).join('')}`).replace(/(\d[\d,]*)(\S*)/g, (_, a: string, z: string) => { const tail = a.endsWith(',') ? ',' : ''; return number(a, tail ? '' : z) + tail + z; }).replace(/%/g, '퍼센트').replace(/[A-Za-z]/g, c => ABC[c.toUpperCase()]).replace(/[。]/g, '.').replace(/[，、·;:]/g, ',').replace(/…+|\.{2,}/g, '…').replace(/[^가-힣ㄱ-ㅎㅏ-ㅣ\s.,!?…-]/g, ' ').replace(/\s+([.,!?…])/g, '$1').replace(/\s+/g, ' ').trim();
-// 모델의 글자표 (MeloTTS symbols). 한글 자모 160~207, 문장 부호 208~
-const JAMO = 'ᄀᄁᄂᄃᄄᄅᄆᄇᄈᄉᄊᄋᄌᄍᄎᄏᄐᄑ하ᅢᅣᅤᅥᅦᅧᅨᅩᅪᅫᅬᅭᅮᅯᅰᅱᅲᅳᅴᅵᆨᆫᆮᆯᆷᆸᆼ', ID = new Map([...JAMO].map((c, i) => [c, 160 + i])); [...'!?…,.'].forEach((c, i) => ID.set(c, 208 + i)); ID.set('-', 214);
+// 모델의 글자표. MeloTTS 저장소의 symbols.py가 아니라 한국어 모델 config.json의 순서를 따른다 (서로 2칸 어긋난다). 한글 자모 162~208, 문장 부호 210~
+const JAMO = 'ᄀᄁᄂᄃᄄᄅᄆᄇᄈᄉᄊᄋᄌᄍᄎᄏᄐᄑ하ᅢᅣᅤᅥᅦᅧᅨᅩᅪᅫᅬᅭᅮᅯᅰᅱᅲᅳᅴᅵᆨᆫᆮᆯᆷᆸᆼ', ID = new Map([...JAMO].map((c, i) => [c, 162 + i])); [...'!?…,.'].forEach((c, i) => ID.set(c, 210 + i)); ID.set('-', 216);
 /** 모델에 넣을 번호. 학습 때처럼 소리마다 사이에 0을 끼운다 */
 export function tokens(text: string): { x: number[]; tone: number[]; language: number[]; read: string } {
   const read = plain(text).split(' ').flatMap(w => w.split(/([.,!?…-])/)).filter(Boolean).map(w => /^[.,!?…-]$/.test(w) ? w : sound(w)), ids = [0, ...read.flatMap(w => [...w].map(c => ID.get(c)).filter(v => v !== undefined) as number[]), 0], x: number[] = [0], tone = [0], language = [0];
